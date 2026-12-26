@@ -176,7 +176,7 @@
           // Redirect to home page after logout
           window.location.href = "/";
         } catch (error) {
-          alert("Logout failed. Please try again.");
+          showToast("Logout failed. Please try again.", "error");
           console.error("Error during logout:", error);
         }
       }
@@ -205,6 +205,80 @@
         element.appendChild(el);
       }
 
+      // Show non-blocking toast notifications
+      function showToast(message, type = "info", duration = 3500) {
+        const container = document.getElementById("toast-container");
+        if (!container) return;
+
+        const toast = document.createElement("div");
+        toast.className = `toast toast-${type}`;
+        toast.setAttribute("role", type === "error" ? "alert" : "status");
+        toast.textContent = message;
+        toast.addEventListener("click", () => toast.remove());
+
+        container.appendChild(toast);
+        requestAnimationFrame(() => toast.classList.add("show"));
+
+        setTimeout(() => {
+          toast.classList.remove("show");
+          setTimeout(() => toast.remove(), 250);
+        }, duration);
+      }
+
+      // Accessible promise-based confirmation modal (replaces window.confirm)
+      function confirmAction(message, options = {}) {
+        return new Promise((resolve) => {
+          const modal = document.getElementById("confirm-modal");
+          const titleEl = document.getElementById("confirm-modal-title");
+          const messageEl = document.getElementById("confirm-modal-message");
+          const confirmBtn = document.getElementById("confirm-modal-accept");
+          const cancelBtn = document.getElementById("confirm-modal-cancel");
+
+          if (!modal || !titleEl || !messageEl || !confirmBtn || !cancelBtn) {
+            resolve(false);
+            return;
+          }
+
+          titleEl.textContent = options.title || "Please Confirm";
+          messageEl.textContent = message;
+          confirmBtn.textContent = options.confirmText || "Confirm";
+          confirmBtn.className = options.danger
+            ? "modal-btn modal-btn-danger"
+            : "modal-btn modal-btn-primary";
+          cancelBtn.textContent = options.cancelText || "Cancel";
+
+          modal.hidden = false;
+          confirmBtn.focus();
+
+          function cleanup(result) {
+            modal.hidden = true;
+            confirmBtn.removeEventListener("click", onConfirm);
+            cancelBtn.removeEventListener("click", onCancel);
+            modal.removeEventListener("click", onBackdrop);
+            document.removeEventListener("keydown", onKeyDown);
+            resolve(result);
+          }
+
+          function onConfirm() {
+            cleanup(true);
+          }
+          function onCancel() {
+            cleanup(false);
+          }
+          function onBackdrop(e) {
+            if (e.target === modal) cleanup(false);
+          }
+          function onKeyDown(e) {
+            if (e.key === "Escape") cleanup(false);
+          }
+
+          confirmBtn.addEventListener("click", onConfirm);
+          cancelBtn.addEventListener("click", onCancel);
+          modal.addEventListener("click", onBackdrop);
+          document.addEventListener("keydown", onKeyDown);
+        });
+      }
+
       // ============================================================================
       // MOBILE MENU FUNCTIONALITY
       // ============================================================================
@@ -231,6 +305,29 @@
       });
     </script>
     <main class="container">{% block content %}{% endblock %}</main>
+    <div id="toast-container" class="toast-container" aria-live="polite"></div>
+    <div
+      id="confirm-modal"
+      class="modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="confirm-modal-title"
+      aria-describedby="confirm-modal-message"
+      hidden
+    >
+      <div class="modal-dialog">
+        <h3 id="confirm-modal-title">Please Confirm</h3>
+        <p id="confirm-modal-message"></p>
+        <div class="modal-actions">
+          <button type="button" id="confirm-modal-cancel" class="modal-btn modal-btn-cancel">
+            Cancel
+          </button>
+          <button type="button" id="confirm-modal-accept" class="modal-btn modal-btn-danger">
+            Confirm
+          </button>
+        </div>
+      </div>
+    </div>
     <footer>
       <div class="container">
         <p>&copy; 2024 My Blog - Learning PostgreSQL with Flask</p>

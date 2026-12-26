@@ -2545,6 +2545,125 @@ button:hover {
   margin-bottom: 2rem;
 }
 
+/* Toast Notifications & Confirmation Modal */
+
+.toast-container {
+  position: fixed;
+  bottom: 1.5rem;
+  right: 1.5rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  z-index: 1000;
+  max-width: min(360px, calc(100vw - 2rem));
+}
+
+.toast {
+  padding: 0.85rem 1.25rem;
+  border-radius: 6px;
+  color: white;
+  font-size: 0.95rem;
+  box-shadow: 0 4px 12px var(--shadow-medium);
+  cursor: pointer;
+  opacity: 0;
+  transform: translateY(10px);
+  transition:
+    opacity 0.25s ease,
+    transform 0.25s ease;
+}
+
+.toast.show {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.toast-success {
+  background-color: var(--success);
+}
+
+.toast-error {
+  background-color: var(--error);
+}
+
+.toast-info {
+  background-color: var(--accent-primary);
+}
+
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background-color: rgba(0, 0, 0, 0.5);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+  z-index: 1100;
+}
+
+.modal-backdrop[hidden] {
+  display: none;
+}
+
+.modal-dialog {
+  background-color: var(--bg-primary);
+  color: var(--text-primary);
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  padding: 1.5rem;
+  width: 100%;
+  max-width: 420px;
+  box-shadow: 0 10px 30px var(--shadow-medium);
+}
+
+.modal-dialog h3 {
+  margin-bottom: 0.75rem;
+  color: var(--text-primary);
+}
+
+.modal-dialog p {
+  color: var(--text-secondary);
+  margin-bottom: 1.5rem;
+}
+
+.modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.75rem;
+}
+
+.modal-btn {
+  padding: 0.6rem 1.25rem;
+  border: none;
+  border-radius: 4px;
+  cursor: pointer;
+  font-size: 0.95rem;
+  color: white;
+}
+
+.modal-btn-cancel {
+  background-color: #7f8c8d;
+}
+
+.modal-btn-cancel:hover {
+  background-color: #6c7a7a;
+}
+
+.modal-btn-danger {
+  background-color: var(--error);
+}
+
+.modal-btn-danger:hover {
+  background-color: var(--error-hover);
+}
+
+.modal-btn-primary {
+  background-color: var(--accent-primary);
+}
+
+.modal-btn-primary:hover {
+  background-color: var(--accent-primary-hover);
+}
+
 /* Footer */
 
 footer {

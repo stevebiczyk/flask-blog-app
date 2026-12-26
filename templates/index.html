@@ -105,7 +105,11 @@
 
 <script>
   async function deletePost(postId) {
-    if (!confirm("Are you sure you want to delete this post? This cannot be undone.")) {
+    const confirmed = await confirmAction(
+      "Are you sure you want to delete this post? This cannot be undone.",
+      { title: "Delete Post", confirmText: "Delete", danger: true },
+    );
+    if (!confirmed) {
       return;
     }
 
@@ -117,13 +121,26 @@
       const data = await response.json();
 
       if (response.ok) {
-        alert("Post deleted successfully!");
-        window.location.reload();
+        showToast("Post deleted successfully.", "success");
+        const postCard = document
+          .querySelector(`.like-btn[data-post-id='${postId}']`)
+          ?.closest("article.post");
+        if (postCard) {
+          postCard.remove();
+        }
+        if (!document.querySelector(".posts article.post")) {
+          const postsContainer = document.querySelector(".posts");
+          if (postsContainer) {
+            const empty = document.createElement("p");
+            empty.textContent = "No posts yet. Be the first to write something!";
+            postsContainer.appendChild(empty);
+          }
+        }
       } else {
-        alert("Error: " + (data.error || "Failed to delete post."));
+        showToast(data.error || "Failed to delete post.", "error");
       }
     } catch (error) {
-      alert("Failed to delete post. Please try again.");
+      showToast("Failed to delete post. Please try again.", "error");
     }
   }
 
@@ -159,14 +176,16 @@
           likeBtn.classList.remove("like-animate");
         }, 400);
       } else if (response.status === 401) {
-        alert("You must be logged in to like posts.");
-        window.location.href = "/login";
+        showToast("Please log in to like posts.", "info");
+        setTimeout(() => {
+          window.location.href = "/login";
+        }, 800);
       } else {
-        alert("Error: " + (data.error || "Failed to toggle like."));
+        showToast(data.error || "Failed to toggle like.", "error");
       }
     } catch (error) {
       console.error("Error toggling like:", error);
-      alert("Failed to toggle like. Please try again.");
+      showToast("Failed to toggle like. Please try again.", "error");
     } finally {
       likeBtn.disabled = false;
     }
