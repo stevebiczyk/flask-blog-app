@@ -12,7 +12,7 @@
   <form id="createPostForm">
     <div class="form-group">
       <label for="title">Title:</label>
-      <input type="text" id="title" name="title" required maxlenght="200" />
+      <input type="text" id="title" name="title" required maxlength="200" />
     </div>
     <div class="form-group">
       <label for="cover-image">Cover Image (Optional):</label>
@@ -20,6 +20,7 @@
       <small class="form-help"
         >Add a cover image to your post (optional). Max 5MB.</small
       >
+      <div id="cover-message"></div>
       <div id="cover-preview" style="display: none; margin-top: 1rem">
         <img
           id="cover-preview-img"
@@ -106,9 +107,10 @@
 
         // Validate file size (5MB max)
         if (file.size > 5 * 1024 * 1024) {
-          alert("File size exceeds 5MB limit.");
+          coverMessage.innerHTML =
+            '<p class="error" style="color: #f44336; margin-top: 0.5rem;">File size exceeds 5MB limit.</p>';
           this.value = "";
-          previewDiv.style.display = "none";
+          document.getElementById("cover-preview").style.display = "none";
           return;
         }
 

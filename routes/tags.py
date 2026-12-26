@@ -52,6 +52,7 @@ def get_posts_by_tag(tag_id):
             SELECT
                 posts.id,
                 posts.user_id,
+                users.username,
                 posts.title,
                 posts.content,
                 posts.created_at,

@@ -12,11 +12,12 @@ def create_comment(post_id):
     data = request.get_json()
     
     # Validate input
-    if not data or not data.get('content'):
+    raw_content = data.get('content') if isinstance(data, dict) else None
+    content = raw_content.strip() if isinstance(raw_content, str) else ''
+    if not content:
         return jsonify({'error': 'Content is required'}), 400
     
     user_id = session['user_id']  # Get from session instead of request
-    content = data['content']
     
     try:
         conn = get_db_connection()
@@ -55,7 +56,7 @@ def create_comment(post_id):
             }}), 201
         
     except Exception as e:
-        return jsonify({'success': False, 'message': str(e)}), 500
+        return jsonify({'error': str(e)}), 500
     
 @comments_bp.route('/posts/<int:post_id>/comments', methods=['GET'])
 def get_comments(post_id):
@@ -90,10 +91,11 @@ def get_comments(post_id):
             'id': comment['id'],
             'content': comment['content'],
             'created_at': comment['created_at'],
-            'username': comment['username']
+            'username': comment['username'],
+            'user_id': comment['user_id']
         } for comment in comments]
         
         return jsonify({'comments': comments_list}), 200
         
     except Exception as e:
-        return jsonify({'success': False, 'message': str(e)}), 500
+        return jsonify({'error': str(e)}), 500

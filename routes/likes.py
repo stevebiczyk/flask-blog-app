@@ -35,15 +35,15 @@ def like_post(post_id):
             # User has not liked the post yet, so like it
             cur.execute('INSERT INTO likes (user_id, post_id) VALUES (%s, %s)', (user_id, post_id))
             action = 'liked'
-            
-            # Get updated like count
-            cur.execute('SELECT COUNT(*) FROM likes WHERE post_id = %s', (post_id,))
-            like_count = cur.fetchone()['count']
-            
-            conn.commit()
-            cur.close()
-            conn.close()
-            return jsonify({'message': f'Post {action} successfully', 'action': action, 'like_count': like_count, 'liked': action == 'liked'}), 200
+
+        # Get updated like count
+        cur.execute('SELECT COUNT(*) FROM likes WHERE post_id = %s', (post_id,))
+        like_count = cur.fetchone()['count']
+
+        conn.commit()
+        cur.close()
+        conn.close()
+        return jsonify({'message': f'Post {action} successfully', 'action': action, 'like_count': like_count, 'liked': action == 'liked'}), 200
         
     except Exception as e:
         return jsonify({'error': str(e)}), 500

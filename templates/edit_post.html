@@ -1,8 +1,14 @@
 {% extends 'base.html' %} {% block title %}Edit Post - My Blog{% endblock %} {%
 block content %}
+<link
+  rel="stylesheet"
+  href="https://cdn.jsdelivr.net/simplemde/latest/simplemde.min.css"
+/>
+<script src="https://cdn.jsdelivr.net/simplemde/latest/simplemde.min.js"></script>
+
 <div class="form-container">
   <h2>Edit Post</h2>
-  <form id="editPostForm" data-post-id="{{ post_id }}">
+  <form id="editPostForm" data-post-id="{{ post.id }}">
     <div class="form-group">
       <label for="title">Title:</label>
       <input
@@ -16,9 +22,7 @@ block content %}
     </div>
     <div class="form-group">
       <label for="content">Content:</label>
-      <textarea id="content" name="content" rows="10" required>
-{{post.content}}</textarea
-      >
+      <textarea id="content" name="content" rows="10" required>{{ post.content }}</textarea>
     </div>
     <button type="submit" class="submit-btn">Update Post</button>
     <a href="/" class="cancel-btn">Cancel</a>
@@ -58,7 +62,7 @@ block content %}
     e.preventDefault();
 
     const title = document.getElementById("title").value.trim();
-    const content = document.getElementById("content").value.trim();
+    const content = simplemde.value().trim();
     const messageDiv = document.getElementById("message");
     const button = this.querySelector('button[type="submit"]');
 

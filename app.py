@@ -131,6 +131,61 @@ def all_tags_page():
         
     except Exception as e:
         return f"Error loading tags: {str(e)}", 500
+
+@app.route('/tags/<int:tag_id>')
+def tag_page(tag_id):
+    try:
+        conn = get_db_connection()
+        cur = conn.cursor()
+
+        # Get tag details
+        cur.execute('SELECT id, name FROM tags WHERE id = %s', (tag_id,))
+        tag = cur.fetchone()
+
+        if not tag:
+            cur.close()
+            conn.close()
+            return "Tag not found", 404
+
+        # Get posts with this tag
+        cur.execute('''
+            SELECT
+                posts.id,
+                posts.title,
+                posts.content,
+                posts.created_at,
+                users.username,
+                users.id as user_id,
+                COUNT(DISTINCT comments.id) as comment_count
+            FROM posts
+            JOIN post_tags ON posts.id = post_tags.post_id
+            JOIN users ON posts.user_id = users.id
+            LEFT JOIN comments ON posts.id = comments.post_id
+            WHERE post_tags.tag_id = %s
+            GROUP BY posts.id, posts.title, posts.content, posts.created_at, users.username, users.id
+            ORDER BY posts.created_at DESC
+        ''', (tag_id,))
+
+        posts = cur.fetchall()
+
+        # Get tags for each post
+        for post in posts:
+            cur.execute('''
+                SELECT tags.id, tags.name
+                FROM tags
+                JOIN post_tags ON tags.id = post_tags.tag_id
+                WHERE post_tags.post_id = %s
+                ORDER BY tags.name ASC
+            ''', (post['id'],))
+            post['tags'] = cur.fetchall()
+
+        cur.close()
+        conn.close()
+
+        return render_template('tag_page.html', tag=tag, posts=posts)
+
+    except Exception as e:
+        return f"Error loading tag page: {str(e)}", 500
     
 @app.route('/liked-posts')
 def liked_posts_page():
@@ -154,7 +209,7 @@ def liked_posts_page():
                 users.username,
                 users.id as user_id,
                 COUNT(DISTINCT comments.id) as comment_count,
-                COUNT(DISTINCT likes.user_id) as like_count
+                COUNT(DISTINCT post_likes.user_id) as like_count
             FROM likes
             JOIN posts ON likes.post_id = posts.id
             JOIN users ON posts.user_id = users.id

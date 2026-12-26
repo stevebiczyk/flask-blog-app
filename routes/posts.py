@@ -76,7 +76,7 @@ def get_post(post_id):
 def search_posts():
     query = request.args.get('q', '').strip()
     if not query:
-        return jsonify({'posts': [], 'count': 0, query: ''})
+        return jsonify({'posts': [], 'count': 0, 'query': ''})
     
     try:
         conn = get_db_connection()
@@ -222,7 +222,7 @@ def update_post(post_id):
     
     title = data['title']
     content = data.get('content', '') # Content is optional
-    tags = data.get('tags', []) # Get tags from request
+    tags = data.get('tags') # Only update tags if explicitly provided
     
     try:
         conn = get_db_connection()
@@ -252,9 +252,9 @@ def update_post(post_id):
         
         updated_post = cur.fetchone()
         
-        # Update tags - clear existing and add new
-        cur.execute('DELETE FROM post_tags WHERE post_id = %s', (post_id,))
-        if tags:
+        # Update tags only if provided in the request (preserves existing tags otherwise)
+        if tags is not None:
+            cur.execute('DELETE FROM post_tags WHERE post_id = %s', (post_id,))
             for tag_name in tags:
                 tag_name = tag_name.strip().lower()
                 if not tag_name:
@@ -273,6 +273,15 @@ def update_post(post_id):
                 
                 # Link post with tag
                 cur.execute('INSERT INTO post_tags (post_id, tag_id) VALUES (%s, %s) ON CONFLICT DO NOTHING', (post_id, tag_id))
+        else:
+            cur.execute('''
+                SELECT tags.name
+                FROM tags
+                JOIN post_tags ON tags.id = post_tags.tag_id
+                WHERE post_tags.post_id = %s
+                ORDER BY tags.name ASC
+            ''', (post_id,))
+            tags = [row['name'] for row in cur.fetchall()]
                 
         conn.commit()
         cur.close()
