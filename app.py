@@ -1,10 +1,12 @@
 from flask import Flask, jsonify, render_template, session, redirect, request
+from flask_wtf.csrf import CSRFProtect, CSRFError
 from db.connection import get_db_connection
 from routes.users import users_bp
 from routes.posts import posts_bp
 from routes.comments import comments_bp
 from routes.tags import tags_bp
 from routes.likes import likes_bp
+import logging
 import os
 from dotenv import load_dotenv
 import markdown as md
@@ -15,10 +17,22 @@ from utils.image_handler import init_upload_folders
 
 load_dotenv()
 
+logging.basicConfig(level=logging.INFO)
+
 app = Flask(__name__)
-app.config['SECRET_KEY'] = os.getenv('SECRET_KEY')
+
+secret_key = os.getenv('SECRET_KEY')
+if not secret_key:
+    raise RuntimeError(
+        'SECRET_KEY environment variable is not set. Copy .env.example to .env and configure it.'
+    )
+
+app.config['SECRET_KEY'] = secret_key
+app.config['MAX_CONTENT_LENGTH'] = 6 * 1024 * 1024  # 6 MB cap for 5 MB uploads + form fields
 app.config['SESSION_COOKIE_HTTPONLY'] = True
 app.config['SESSION_COOKIE_SAMESITE'] = 'Lax'
+
+csrf = CSRFProtect(app)
 
 # Register blueprints
 app.register_blueprint(users_bp, url_prefix='/api')
@@ -59,6 +73,51 @@ def markdown_filter(text):
         link_rel='noopener noreferrer',
     )
     return Markup(clean_html)
+
+@app.errorhandler(CSRFError)
+def handle_csrf_error(e):
+    if request.path.startswith('/api/'):
+        return jsonify({'error': 'CSRF token missing or invalid'}), 400
+    return render_template(
+        'error.html',
+        code=400,
+        title='Invalid Request',
+        message='Your form session expired or could not be verified. Please refresh and try again.',
+    ), 400
+
+@app.errorhandler(413)
+def handle_file_too_large(e):
+    if request.path.startswith('/api/'):
+        return jsonify({'error': 'Uploaded file is too large. Maximum size is 5MB.'}), 413
+    return render_template(
+        'error.html',
+        code=413,
+        title='File Too Large',
+        message='The uploaded file exceeds the 5MB limit.',
+    ), 413
+
+@app.errorhandler(404)
+def handle_not_found(e):
+    if request.path.startswith('/api/'):
+        return jsonify({'error': 'Resource not found'}), 404
+    return render_template(
+        'error.html',
+        code=404,
+        title='Page Not Found',
+        message='The page you are looking for does not exist.',
+    ), 404
+
+@app.errorhandler(500)
+def handle_server_error(e):
+    app.logger.exception('Unhandled server error')
+    if request.path.startswith('/api/'):
+        return jsonify({'error': 'An unexpected server error occurred'}), 500
+    return render_template(
+        'error.html',
+        code=500,
+        title='Server Error',
+        message='Something went wrong on our end. Please try again later.',
+    ), 500
 
 @app.route('/')
 def home():
@@ -131,8 +190,9 @@ def home():
         
         return render_template('index.html', posts=posts)
         
-    except Exception as e:
-        return render_template('index.html', posts=[], error=str(e))
+    except Exception:
+        app.logger.exception('Error loading home page')
+        return render_template('index.html', posts=[], error='Unable to load posts right now.')
     
 @app.route('/tags')
 def all_tags_page():
@@ -159,8 +219,9 @@ def all_tags_page():
         
         return render_template('all_tags.html', tags=tags)
         
-    except Exception as e:
-        return f"Error loading tags: {str(e)}", 500
+    except Exception:
+        app.logger.exception('Error loading tags page')
+        return render_template('error.html', code=500, title='Server Error', message='Unable to load tags right now.'), 500
 
 @app.route('/tags/<int:tag_id>')
 def tag_page(tag_id):
@@ -175,7 +236,7 @@ def tag_page(tag_id):
         if not tag:
             cur.close()
             conn.close()
-            return "Tag not found", 404
+            return render_template('error.html', code=404, title='Tag Not Found', message='The requested tag does not exist.'), 404
 
         # Get posts with this tag
         cur.execute('''
@@ -214,8 +275,9 @@ def tag_page(tag_id):
 
         return render_template('tag_page.html', tag=tag, posts=posts)
 
-    except Exception as e:
-        return f"Error loading tag page: {str(e)}", 500
+    except Exception:
+        app.logger.exception('Error loading tag page')
+        return render_template('error.html', code=500, title='Server Error', message='Unable to load posts for this tag right now.'), 500
     
 @app.route('/liked-posts')
 def liked_posts_page():
@@ -270,8 +332,9 @@ def liked_posts_page():
 
         return render_template('liked_posts.html', posts=posts)
 
-    except Exception as e:
-        return f"Error loading liked posts: {str(e)}", 500
+    except Exception:
+        app.logger.exception('Error loading liked posts')
+        return render_template('error.html', code=500, title='Server Error', message='Unable to load liked posts right now.'), 500
 
 @app.route('/register')
 def register_page():
@@ -311,15 +374,16 @@ def edit_post_page(post_id):
         conn.close()
         
         if not post:
-            return "Post not found", 404
+            return render_template('error.html', code=404, title='Post Not Found', message='The requested post does not exist.'), 404
         
         if post['user_id'] != session['user_id']:
-            return "Unauthorized: You can only edit your own posts", 403
+            return render_template('error.html', code=403, title='Forbidden', message='You can only edit your own posts.'), 403
         
         return render_template('edit_post.html', post=post)
     
-    except Exception as e:
-        return f"An error occurred while loading post: {str(e)}", 500
+    except Exception:
+        app.logger.exception('Error loading post for editing')
+        return render_template('error.html', code=500, title='Server Error', message='Unable to load post right now.'), 500
     
 # User profile route    
 @app.route('/user/<username>')
@@ -341,7 +405,7 @@ def user_profile(username):
         if not user:
             cur.close()
             conn.close()
-            return "User not found", 404
+            return render_template('error.html', code=404, title='User Not Found', message='The requested user profile does not exist.'), 404
         
         # Get user's posts with comment counts
         cur.execute('''
@@ -367,9 +431,9 @@ def user_profile(username):
         
         return render_template('user_profile.html', user=user, posts=posts)
     
-    except Exception as e:
-        print(f"Error loading user_profile: {e}")  
-        return f"An error occurred while loading user profile: {str(e)}", 500
+    except Exception:
+        app.logger.exception('Error loading user profile')
+        return render_template('error.html', code=500, title='Server Error', message='Unable to load user profile right now.'), 500
     
 @app.route('/search')
 def search_page():
@@ -407,8 +471,9 @@ def search_page():
         
         return render_template('search.html', posts=posts, query=query)
     
-    except Exception as e:
-        return render_template('search.html', posts=[], query=query, error=str(e))
+    except Exception:
+        app.logger.exception('Error searching posts')
+        return render_template('search.html', posts=[], query=query, error='Unable to search posts right now.')
     
 @app.route('/settings')
 def settings_page():
@@ -432,12 +497,13 @@ def settings_page():
         conn.close()
         
         if not user:
-            return "User not found", 404
+            return render_template('error.html', code=404, title='User Not Found', message='Your account could not be found.'), 404
         
         return render_template('settings.html', user=user)
     
-    except Exception as e:
-        return f"An error occurred while loading settings: {str(e)}", 500
+    except Exception:
+        app.logger.exception('Error loading settings page')
+        return render_template('error.html', code=500, title='Server Error', message='Unable to load settings right now.'), 500
 
 @app.route('/test-db')
 def test_db():
@@ -449,8 +515,9 @@ def test_db():
         cur.close()
         conn.close()
         return jsonify({'success': True, 'database_time': str(result['now']), 'message': 'Database connection successful!'})
-    except Exception as e:
-        return jsonify({'success': False, 'error': str(e), 'message': 'Database connection failed!'})
+    except Exception:
+        app.logger.exception('Database health check failed')
+        return jsonify({'success': False, 'error': 'Database connection failed'}), 500
     
 with app.app_context():
     init_upload_folders()

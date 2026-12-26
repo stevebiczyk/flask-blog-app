@@ -1,4 +1,4 @@
-from flask import Blueprint, request, jsonify, session
+from flask import Blueprint, request, jsonify, session, current_app
 from db.connection import get_db_connection
 
 likes_bp = Blueprint('likes', __name__)
@@ -45,8 +45,9 @@ def like_post(post_id):
         conn.close()
         return jsonify({'message': f'Post {action} successfully', 'action': action, 'like_count': like_count, 'liked': action == 'liked'}), 200
         
-    except Exception as e:
-        return jsonify({'error': str(e)}), 500
+    except Exception:
+        current_app.logger.exception('Error toggling like')
+        return jsonify({'error': 'An unexpected error occurred'}), 500
     
 @likes_bp.route('/posts/<int:post_id>/likes', methods=['GET'])
 def get_post_likes(post_id):
@@ -69,8 +70,9 @@ def get_post_likes(post_id):
         
         return jsonify({'likes': likes, 'count': len(likes)}), 200
     
-    except Exception as e:
-        return jsonify({'error': str(e)}), 500
+    except Exception:
+        current_app.logger.exception('Error fetching post likes')
+        return jsonify({'error': 'An unexpected error occurred'}), 500
 
 @likes_bp.route('/users/<int:user_id>/liked-posts', methods=['GET'])
 def get_user_liked_posts(user_id):
@@ -108,5 +110,6 @@ def get_user_liked_posts(user_id):
             'count': len(posts)
         }), 200
         
-    except Exception as e:
-        return jsonify({'error': str(e)}), 500
+    except Exception:
+        current_app.logger.exception('Error fetching liked posts')
+        return jsonify({'error': 'An unexpected error occurred'}), 500

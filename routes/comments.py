@@ -1,4 +1,4 @@
-from flask import Blueprint, request, jsonify, session
+from flask import Blueprint, request, jsonify, session, current_app
 from db.connection import get_db_connection
 
 comments_bp = Blueprint('comments', __name__)
@@ -9,7 +9,7 @@ def create_comment(post_id):
     if 'user_id' not in session:
         return jsonify({'error': 'You must be logged in to comment'}), 401
     
-    data = request.get_json()
+    data = request.get_json(silent=True)
     
     # Validate input
     raw_content = data.get('content') if isinstance(data, dict) else None
@@ -55,8 +55,9 @@ def create_comment(post_id):
             'created_at': comment['created_at']
             }}), 201
         
-    except Exception as e:
-        return jsonify({'error': str(e)}), 500
+    except Exception:
+        current_app.logger.exception('Error creating comment')
+        return jsonify({'error': 'An unexpected error occurred'}), 500
     
 @comments_bp.route('/posts/<int:post_id>/comments', methods=['GET'])
 def get_comments(post_id):
@@ -97,5 +98,6 @@ def get_comments(post_id):
         
         return jsonify({'comments': comments_list}), 200
         
-    except Exception as e:
-        return jsonify({'error': str(e)}), 500
+    except Exception:
+        current_app.logger.exception('Error fetching comments')
+        return jsonify({'error': 'An unexpected error occurred'}), 500

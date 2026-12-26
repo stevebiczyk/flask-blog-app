@@ -1,4 +1,4 @@
-from flask import Blueprint, request, jsonify, session
+from flask import Blueprint, request, jsonify, session, current_app
 from db.connection import get_db_connection
 
 tags_bp = Blueprint('tags', __name__)
@@ -28,8 +28,9 @@ def get_tags():
         
         return jsonify({'tags': tags, 'count': len(tags)}), 200
     
-    except Exception as e:
-        return jsonify({'error': str(e)}), 500
+    except Exception:
+        current_app.logger.exception('Error fetching tags')
+        return jsonify({'error': 'An unexpected error occurred'}), 500
     
 @tags_bp.route('/tags/<int:tag_id>/posts', methods=['GET'])
 def get_posts_by_tag(tag_id):
@@ -70,5 +71,6 @@ def get_posts_by_tag(tag_id):
         
         return jsonify({'tag': tag, 'posts': posts, 'count': len(posts)}), 200
     
-    except Exception as e:
-        return jsonify({'error': str(e)}), 500
+    except Exception:
+        current_app.logger.exception('Error fetching posts by tag')
+        return jsonify({'error': 'An unexpected error occurred'}), 500

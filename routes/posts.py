@@ -1,4 +1,4 @@
-from flask import Blueprint, request, jsonify, session
+from flask import Blueprint, request, jsonify, session, current_app
 from db.connection import get_db_connection
 import sys
 import os
@@ -35,8 +35,9 @@ def get_posts():
         
         return jsonify({'posts': posts, 'count': len(posts)})
     
-    except Exception as e:
-        return jsonify({'error': str(e)}), 500
+    except Exception:
+        current_app.logger.exception('Error fetching posts')
+        return jsonify({'error': 'An unexpected error occurred'}), 500
     
     
 @posts_bp.route('/posts/<int:post_id>', methods=['GET'])
@@ -69,8 +70,9 @@ def get_post(post_id):
         
         return jsonify({'post': post})
     
-    except Exception as e:
-        return jsonify({'error': str(e)}), 500
+    except Exception:
+        current_app.logger.exception('Error fetching post')
+        return jsonify({'error': 'An unexpected error occurred'}), 500
     
 @posts_bp.route('/posts/search', methods=['GET'])
 def search_posts():
@@ -105,8 +107,9 @@ def search_posts():
         
         return jsonify({'posts': posts, 'count': len(posts), 'query': query})
     
-    except Exception as e:
-        return jsonify({'error': str(e)}), 500
+    except Exception:
+        current_app.logger.exception('Error searching posts')
+        return jsonify({'error': 'An unexpected error occurred'}), 500
     
 @posts_bp.route('/posts', methods=['POST'])
 def create_post():
@@ -128,24 +131,41 @@ def create_post():
             tags = []
     else:
         # Handle JSON data (for API calls without images)
-        data = request.get_json()
-        if not data:
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict):
             return jsonify({'error': 'No data provided'}), 400
-            
-        title = data.get('title', '').strip()
-        content = data.get('content', '').strip()
-        tags = data.get('tags', [])
+
+        raw_title = data.get('title')
+        raw_content = data.get('content', '')
+        raw_tags = data.get('tags', [])
+
+        if not isinstance(raw_title, str) or not isinstance(raw_content, str):
+            return jsonify({'error': 'Title and content must be strings'}), 400
+        if not isinstance(raw_tags, list) or not all(isinstance(t, str) for t in raw_tags):
+            return jsonify({'error': 'Tags must be a list of strings'}), 400
+
+        title = raw_title.strip()
+        content = raw_content.strip()
+        tags = raw_tags
         cover_image_file = None
-    
+
     # Validate input (works for both multipart and JSON)
     if not title:
         return jsonify({'error': 'Title is required'}), 400
-    
+    if len(title) > 200:
+        return jsonify({'error': 'Title must be 200 characters or fewer'}), 400
+
     user_id = session['user_id']
     cover_image_path = None
-    
+
     # Save cover image if provided
-    if cover_image_file:
+    if cover_image_file and cover_image_file.filename:
+        cover_image_file.seek(0, 2)
+        file_size = cover_image_file.tell()
+        cover_image_file.seek(0)
+        if file_size > 5 * 1024 * 1024:
+            return jsonify({'error': 'Cover image too large. Maximum size is 5MB'}), 400
+
         cover_image_path = save_post_image(cover_image_file)
         if not cover_image_path:
             return jsonify({'error': 'Failed to save cover image'}), 400
@@ -202,11 +222,12 @@ def create_post():
             }
         }), 201
         
-    except Exception as e:
+    except Exception:
         # Delete saved cover image if post creation fails
         if cover_image_path:
             delete_image(cover_image_path)
-        return jsonify({'error': str(e)}), 500
+        current_app.logger.exception('Error creating post')
+        return jsonify({'error': 'An unexpected error occurred'}), 500
     
 @posts_bp.route('/posts/<int:post_id>', methods=['PUT'])
 def update_post(post_id):
@@ -214,15 +235,25 @@ def update_post(post_id):
     if 'user_id' not in session:
         return jsonify({'error': 'You must be logged in to update a post'}), 401
     
-    data = request.get_json()
-    
-    # Validate input
-    if not data or not data.get('title'):
-        return jsonify({'error': 'Title is required'}), 400
-    
-    title = data['title']
-    content = data.get('content', '') # Content is optional
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Invalid request body'}), 400
+
+    raw_title = data.get('title')
+    raw_content = data.get('content', '')
     tags = data.get('tags') # Only update tags if explicitly provided
+
+    if not isinstance(raw_title, str) or not raw_title.strip():
+        return jsonify({'error': 'Title is required'}), 400
+    if not isinstance(raw_content, str):
+        return jsonify({'error': 'Content must be a string'}), 400
+    if tags is not None and (not isinstance(tags, list) or not all(isinstance(t, str) for t in tags)):
+        return jsonify({'error': 'Tags must be a list of strings'}), 400
+
+    title = raw_title.strip()
+    if len(title) > 200:
+        return jsonify({'error': 'Title must be 200 characters or fewer'}), 400
+    content = raw_content.strip()
     
     try:
         conn = get_db_connection()
@@ -299,8 +330,9 @@ def update_post(post_id):
             }
         }), 200
         
-    except Exception as e:
-        return jsonify({'error': str(e)}), 500
+    except Exception:
+        current_app.logger.exception('Error updating post')
+        return jsonify({'error': 'An unexpected error occurred'}), 500
     
 @posts_bp.route('/posts/<int:post_id>', methods=['DELETE'])
 def delete_post(post_id):
@@ -340,5 +372,6 @@ def delete_post(post_id):
         
         return jsonify({'message': 'Post deleted successfully'}), 200
         
-    except Exception as e:
-        return jsonify({'error': str(e)}), 500
+    except Exception:
+        current_app.logger.exception('Error deleting post')
+        return jsonify({'error': 'An unexpected error occurred'}), 500

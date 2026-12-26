@@ -2427,6 +2427,33 @@ button:hover {
   }
 }
 
+/* Error Pages */
+
+.error-container {
+  max-width: 600px;
+  margin: 2rem auto;
+  padding: 3rem 1.5rem;
+  text-align: center;
+}
+
+.error-code {
+  font-size: 4rem;
+  font-weight: bold;
+  color: var(--accent-primary);
+  line-height: 1;
+  margin-bottom: 0.5rem;
+}
+
+.error-container h2 {
+  color: var(--text-primary);
+  margin-bottom: 1rem;
+}
+
+.error-description {
+  color: var(--text-secondary);
+  margin-bottom: 2rem;
+}
+
 /* Footer */
 
 footer {
