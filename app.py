@@ -434,21 +434,36 @@ def edit_post_page(post_id):
         
         # Get post and verify ownership
         cur.execute('''
-            SELECT id, user_id, title, content 
-            FROM posts 
+            SELECT id, user_id, title, content, cover_image
+            FROM posts
             WHERE id = %s
         ''', (post_id,))
-        
+
         post = cur.fetchone()
+
+        if not post:
+            cur.close()
+            conn.close()
+            return render_template('error.html', code=404, title='Post Not Found', message='The requested post does not exist.'), 404
+
+        if post['user_id'] != session['user_id']:
+            cur.close()
+            conn.close()
+            return render_template('error.html', code=403, title='Forbidden', message='You can only edit your own posts.'), 403
+
+        # Load existing tags for the edit form
+        cur.execute('''
+            SELECT tags.name
+            FROM tags
+            JOIN post_tags ON tags.id = post_tags.tag_id
+            WHERE post_tags.post_id = %s
+            ORDER BY tags.name ASC
+        ''', (post_id,))
+        post['tags'] = ', '.join(row['name'] for row in cur.fetchall())
+
         cur.close()
         conn.close()
-        
-        if not post:
-            return render_template('error.html', code=404, title='Post Not Found', message='The requested post does not exist.'), 404
-        
-        if post['user_id'] != session['user_id']:
-            return render_template('error.html', code=403, title='Forbidden', message='You can only edit your own posts.'), 403
-        
+
         return render_template('edit_post.html', post=post)
     
     except Exception:

@@ -231,76 +231,128 @@ def update_post(post_id):
     # Check if user is authenticated
     if 'user_id' not in session:
         return jsonify({'error': 'You must be logged in to update a post'}), 401
-    
-    data = request.get_json(silent=True)
-    if not isinstance(data, dict):
-        return jsonify({'error': 'Invalid request body'}), 400
 
-    raw_title = data.get('title')
-    raw_content = data.get('content', '')
-    tags = data.get('tags') # Only update tags if explicitly provided
+    cover_image_file = None
+    remove_cover_image = False
 
-    if not isinstance(raw_title, str) or not raw_title.strip():
+    if request.content_type and 'multipart/form-data' in request.content_type:
+        title = request.form.get('title', '').strip()
+        content = request.form.get('content', '').strip()
+        if 'tags' in request.form:
+            tags_input = request.form.get('tags', '')
+            tags = [tag.strip() for tag in tags_input.split(',') if tag.strip()]
+        else:
+            tags = None
+        cover_image_file = request.files.get('cover_image')
+        remove_cover_image = request.form.get('remove_cover_image', '').lower() in ('true', '1', 'yes', 'on')
+    else:
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict):
+            return jsonify({'error': 'Invalid request body'}), 400
+
+        raw_title = data.get('title')
+        raw_content = data.get('content', '')
+        tags = data.get('tags')  # Only update tags if explicitly provided
+        remove_cover_image = bool(data.get('remove_cover_image', False))
+
+        if not isinstance(raw_title, str) or not raw_title.strip():
+            return jsonify({'error': 'Title is required'}), 400
+        if not isinstance(raw_content, str):
+            return jsonify({'error': 'Content must be a string'}), 400
+        if tags is not None and (not isinstance(tags, list) or not all(isinstance(t, str) for t in tags)):
+            return jsonify({'error': 'Tags must be a list of strings'}), 400
+
+        title = raw_title.strip()
+        content = raw_content.strip()
+
+    if not title:
         return jsonify({'error': 'Title is required'}), 400
-    if not isinstance(raw_content, str):
-        return jsonify({'error': 'Content must be a string'}), 400
-    if tags is not None and (not isinstance(tags, list) or not all(isinstance(t, str) for t in tags)):
-        return jsonify({'error': 'Tags must be a list of strings'}), 400
-
-    title = raw_title.strip()
     if len(title) > 200:
         return jsonify({'error': 'Title must be 200 characters or fewer'}), 400
-    content = raw_content.strip()
-    
+
+    saved_new_image = None
     try:
         conn = get_db_connection()
         cur = conn.cursor()
-        
+
         # Check if post exists and belongs to current user
-        cur.execute('SELECT user_id FROM posts WHERE id = %s', (post_id,))
+        cur.execute('SELECT user_id, cover_image FROM posts WHERE id = %s', (post_id,))
         post = cur.fetchone()
-        
+
         user_id = session['user_id']
-        
+
         if not post:
             cur.close()
             conn.close()
             return jsonify({'error': 'Post not found'}), 404
-        
+
         if post['user_id'] != user_id:
             cur.close()
             conn.close()
             return jsonify({'error': 'You can only edit your own posts'}), 403
-        
+
+        old_cover_image = post['cover_image']
+        new_cover_image = old_cover_image
+        cover_to_delete = None
+
+        if cover_image_file and cover_image_file.filename:
+            cover_image_file.seek(0, 2)
+            file_size = cover_image_file.tell()
+            cover_image_file.seek(0)
+            if file_size > 5 * 1024 * 1024:
+                cur.close()
+                conn.close()
+                return jsonify({'error': 'Cover image too large. Maximum size is 5MB'}), 400
+
+            saved_new_image = save_post_image(cover_image_file)
+            if not saved_new_image:
+                cur.close()
+                conn.close()
+                return jsonify({'error': 'Failed to save cover image'}), 400
+            new_cover_image = saved_new_image
+            cover_to_delete = old_cover_image
+        elif remove_cover_image and old_cover_image:
+            new_cover_image = None
+            cover_to_delete = old_cover_image
+
         # Update post
         cur.execute(
-            'UPDATE posts SET title = %s, content = %s, updated_at = NOW() WHERE id = %s RETURNING id, user_id, title, content, created_at, updated_at',
-            (title, content, post_id)
+            '''
+            UPDATE posts
+            SET title = %s, content = %s, cover_image = %s, updated_at = NOW()
+            WHERE id = %s
+            RETURNING id, user_id, title, content, cover_image, created_at, updated_at
+            ''',
+            (title, content, new_cover_image, post_id)
         )
-        
+
         updated_post = cur.fetchone()
-        
+
         # Update tags only if provided in the request (preserves existing tags otherwise)
         if tags is not None:
             cur.execute('DELETE FROM post_tags WHERE post_id = %s', (post_id,))
+            normalized_tags = []
             for tag_name in tags:
                 tag_name = tag_name.strip().lower()
                 if not tag_name:
                     continue
-                
-                # Check if tag exists, if not, create it
+
                 cur.execute('SELECT id FROM tags WHERE name = %s', (tag_name,))
                 tag = cur.fetchone()
-                
+
                 if tag:
                     tag_id = tag['id']
                 else:
-                    # Insert new tag
                     cur.execute('INSERT INTO tags (name) VALUES (%s) RETURNING id', (tag_name,))
                     tag_id = cur.fetchone()['id']
-                
-                # Link post with tag
-                cur.execute('INSERT INTO post_tags (post_id, tag_id) VALUES (%s, %s) ON CONFLICT DO NOTHING', (post_id, tag_id))
+
+                cur.execute(
+                    'INSERT INTO post_tags (post_id, tag_id) VALUES (%s, %s) ON CONFLICT DO NOTHING',
+                    (post_id, tag_id)
+                )
+                if tag_name not in normalized_tags:
+                    normalized_tags.append(tag_name)
+            tags = normalized_tags
         else:
             cur.execute('''
                 SELECT tags.name
@@ -310,11 +362,15 @@ def update_post(post_id):
                 ORDER BY tags.name ASC
             ''', (post_id,))
             tags = [row['name'] for row in cur.fetchall()]
-                
+
         conn.commit()
         cur.close()
         conn.close()
-        
+
+        # Delete replaced/removed cover image only after DB commit succeeds
+        if cover_to_delete:
+            delete_image(cover_to_delete)
+
         return jsonify({
             'message': 'Post updated successfully',
             'post': {
@@ -322,12 +378,16 @@ def update_post(post_id):
                 'user_id': updated_post['user_id'],
                 'title': updated_post['title'],
                 'content': updated_post['content'],
+                'cover_image': updated_post['cover_image'],
+                'created_at': str(updated_post['created_at']),
                 'updated_at': str(updated_post['updated_at']),
                 'tags': tags
             }
         }), 200
-        
+
     except Exception:
+        if saved_new_image:
+            delete_image(saved_new_image)
         current_app.logger.exception('Error updating post')
         return jsonify({'error': 'An unexpected error occurred'}), 500
     

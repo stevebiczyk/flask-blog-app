@@ -1,5 +1,6 @@
-{% extends 'base.html' %} {% block title %}Edit Post - My Blog{% endblock %} {%
-block content %}
+{% extends 'base.html' %}
+{% block title %}Edit Post - My Blog{% endblock %}
+{% block content %}
 <link
   rel="stylesheet"
   href="https://cdn.jsdelivr.net/simplemde/latest/simplemde.min.css"
@@ -15,23 +16,72 @@ block content %}
         type="text"
         id="title"
         name="title"
-        value="{{post.title}}"
+        value="{{ post.title }}"
         required
         maxlength="200"
       />
     </div>
+
+    <div class="form-group">
+      <label for="cover-image">Cover Image (Optional):</label>
+      {% if post.cover_image %}
+      <div class="current-cover-image">
+        <img
+          src="/static/{{ post.cover_image }}"
+          alt="Current cover image"
+          style="max-width: 100%; border-radius: 8px; display: block; margin-bottom: 0.5rem"
+        />
+        <label class="checkbox-label">
+          <input
+            type="checkbox"
+            id="remove-cover-image"
+            name="remove_cover_image"
+          />
+          Remove current cover image
+        </label>
+      </div>
+      {% endif %}
+      <input type="file" id="cover-image" name="cover_image" accept="image/*" />
+      <small class="form-help">
+        Upload a new image to replace the current cover image (optional). Max 5MB.
+      </small>
+      <div id="cover-message"></div>
+      <div id="cover-preview" style="display: none; margin-top: 1rem">
+        <img
+          id="cover-preview-img"
+          alt="New cover image preview"
+          style="max-width: 100%; border-radius: 8px"
+        />
+      </div>
+    </div>
+
     <div class="form-group">
       <label for="content">Content:</label>
       <textarea id="content" name="content" rows="10" required>{{ post.content }}</textarea>
     </div>
+
+    <div class="form-group">
+      <label for="tags">Tags (comma-separated):</label>
+      <input
+        type="text"
+        id="tags"
+        name="tags"
+        value="{{ post.tags }}"
+        placeholder="e.g. python, tutorial, beginner"
+        maxlength="200"
+      />
+      <small class="form-help">
+        Enter tags separated by commas. Tags will be converted to lowercase.
+      </small>
+    </div>
+
     <button type="submit" class="submit-btn">Update Post</button>
-    <a href="/" class="cancel-btn">Cancel</a>
+    <a href="/post/{{ post.id }}" class="cancel-btn">Cancel</a>
   </form>
   <div id="message"></div>
 </div>
 
 <script>
-  // Initialize SimpleMDE
   var simplemde = new SimpleMDE({
     element: document.getElementById("content"),
     spellChecker: false,
@@ -55,6 +105,60 @@ block content %}
       "guide",
     ],
   });
+
+  const allowedTypes = [
+    "image/jpeg",
+    "image/jpg",
+    "image/png",
+    "image/gif",
+    "image/webp",
+  ];
+
+  const coverInput = document.getElementById("cover-image");
+  const removeCoverCheckbox = document.getElementById("remove-cover-image");
+  const coverPreview = document.getElementById("cover-preview");
+  const coverPreviewImg = document.getElementById("cover-preview-img");
+  const coverMessage = document.getElementById("cover-message");
+
+  coverInput.addEventListener("change", function () {
+    setMessage(coverMessage, "");
+
+    if (this.files && this.files[0]) {
+      const file = this.files[0];
+
+      if (!allowedTypes.includes(file.type)) {
+        setMessage(
+          coverMessage,
+          "Invalid file type. Please upload PNG, JPG, GIF, or WebP.",
+          "error",
+        );
+        this.value = "";
+        coverPreview.style.display = "none";
+        return;
+      }
+
+      if (file.size > 5 * 1024 * 1024) {
+        setMessage(coverMessage, "File size exceeds 5MB limit.", "error");
+        this.value = "";
+        coverPreview.style.display = "none";
+        return;
+      }
+
+      if (removeCoverCheckbox) {
+        removeCoverCheckbox.checked = false;
+      }
+
+      const reader = new FileReader();
+      reader.onload = function (e) {
+        coverPreview.style.display = "block";
+        coverPreviewImg.src = e.target.result;
+      };
+      reader.readAsDataURL(file);
+    } else {
+      coverPreview.style.display = "none";
+    }
+  });
+
   const form = document.getElementById("editPostForm");
   const postId = form.dataset.postId;
 
@@ -63,29 +167,35 @@ block content %}
 
     const title = document.getElementById("title").value.trim();
     const content = simplemde.value().trim();
+    const tagsInput = document.getElementById("tags").value.trim();
+    const coverImage = coverInput.files[0];
     const messageDiv = document.getElementById("message");
     const button = this.querySelector('button[type="submit"]');
 
+    setMessage(messageDiv, "");
+
     if (!title || !content) {
-      setMessage(
-        messageDiv,
-        "Both title and content are required.",
-        "error",
-      );
+      setMessage(messageDiv, "Both title and content are required.", "error");
       return;
     }
 
-    // Disable button during submission
     button.disabled = true;
     button.textContent = "Updating...";
 
     try {
+      const formData = new FormData();
+      formData.append("title", title);
+      formData.append("content", content);
+      formData.append("tags", tagsInput);
+      if (coverImage) {
+        formData.append("cover_image", coverImage);
+      } else if (removeCoverCheckbox && removeCoverCheckbox.checked) {
+        formData.append("remove_cover_image", "true");
+      }
+
       const response = await fetch("/api/posts/" + postId, {
         method: "PUT",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ title: title, content: content }),
+        body: formData,
       });
 
       const data = await response.json();
@@ -97,8 +207,8 @@ block content %}
           "success",
         );
         setTimeout(function () {
-          window.location.href = "/";
-        }, 1000);
+          window.location.href = "/post/" + postId;
+        }, 800);
       } else {
         setMessage(messageDiv, data.error || "Failed to update post.", "error");
         button.disabled = false;

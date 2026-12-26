@@ -582,6 +582,24 @@ nav h1 a {
   color: var(--text-tertiary);
 }
 
+.current-cover-image {
+  margin-bottom: 1rem;
+}
+
+.form-group label.checkbox-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-weight: normal;
+  margin-bottom: 0;
+  cursor: pointer;
+}
+
+.form-group input[type="checkbox"] {
+  width: auto;
+  padding: 0;
+}
+
 textarea {
   resize: vertical;
 }
