@@ -134,7 +134,9 @@
             // User is logged in
             document.getElementById("nav-login").style.display = "none";
             document.getElementById("nav-register").style.display = "none";
-            document.getElementById("nav-user").style.display = "inline";
+            const navUser = document.getElementById("nav-user");
+            navUser.style.display = "";
+            navUser.classList.add("is-logged-in");
             // document.getElementById("nav-username").textContent =
             // "Welcome," + data.user.username;
 
