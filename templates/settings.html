@@ -68,7 +68,7 @@ block content %}
 
   // Show upload button when file is selected
   profileInput.addEventListener("change", function () {
-    imageMessage.innerHTML = ""; // Clear previous messages
+    setMessage(imageMessage, ""); // Clear previous messages
     uploadBtn.style.display = "none"; // Hide upload button initially
 
     if (this.files && this.files[0]) {
@@ -76,8 +76,12 @@ block content %}
 
       // Validate file type
       if (!allowedTypes.includes(file.type)) {
-        imageMessage.innerHTML =
-          '<span class="error-message">✗ Invalid file type. Please upload a JPEG, JPG, PNG, GIF, or WebP image.</span>';
+        setMessage(
+          imageMessage,
+          "✗ Invalid file type. Please upload a JPEG, JPG, PNG, GIF, or WebP image.",
+          "error-message",
+          { tag: "span" },
+        );
         this.value = ""; // Clear the input
         uploadBtn.style.display = "none";
         return;
@@ -85,8 +89,12 @@ block content %}
 
       // Validate file size (5MB max)
       if (file.size > 5 * 1024 * 1024) {
-        imageMessage.innerHTML =
-          '<span class="error-message">✗ File size exceeds 5MB limit.</span>';
+        setMessage(
+          imageMessage,
+          "✗ File size exceeds 5MB limit.",
+          "error-message",
+          { tag: "span" },
+        );
         this.value = ""; // Clear the input
         uploadBtn.style.display = "none";
         return;
@@ -98,7 +106,7 @@ block content %}
         if (profilePreview.tagName === "IMG") {
           profilePreview.src = e.target.result;
         } else {
-          profilePreview.innerHTML = "";
+          profilePreview.replaceChildren();
           const img = document.createElement("img");
           img.src = e.target.result;
           img.id = "profile-preview";
@@ -108,8 +116,11 @@ block content %}
       };
       reader.readAsDataURL(file);
       uploadBtn.style.display = "inline-block";
-      imageMessage.innerHTML =
-        '<p class="info">Click "Upload" to save your new profile picture.</p>';
+      setMessage(
+        imageMessage,
+        'Click "Upload" to save your new profile picture.',
+        "info",
+      );
     }
   });
 
@@ -119,8 +130,7 @@ block content %}
 
     // Check if a file is selected
     if (!profileInput.files || !profileInput.files[0]) {
-      imageMessage.innerHTML =
-        '<p class="error">Please select an image first.</p>';
+      setMessage(imageMessage, "Please select an image first.", "error");
       return;
     }
     const formData = new FormData();
@@ -128,7 +138,7 @@ block content %}
 
     uploadBtn.disabled = true;
     uploadBtn.textContent = "Uploading...";
-    imageMessage.innerHTML = '<p class="info">Uploading...</p>';
+    setMessage(imageMessage, "Uploading...", "info");
 
     try {
       const response = await fetch("/api/profile/upload_image", {
@@ -139,8 +149,11 @@ block content %}
       const data = await response.json();
 
       if (response.ok) {
-        imageMessage.innerHTML =
-          '<p class="success-message">✓ Profile image updated successfully!</p>';
+        setMessage(
+          imageMessage,
+          "✓ Profile image updated successfully!",
+          "success-message",
+        );
         uploadBtn.style.display = "none";
         uploadBtn.disabled = false;
         uploadBtn.textContent = "Upload";
@@ -150,17 +163,21 @@ block content %}
           window.location.reload();
         }, 1500);
       } else {
-        imageMessage.innerHTML =
-          '<p class="error-message">✗' +
-          (data.error || "Upload failed") +
-          "</p>";
+        setMessage(
+          imageMessage,
+          "✗ " + (data.error || "Upload failed"),
+          "error-message",
+        );
         uploadBtn.disabled = false;
         uploadBtn.textContent = "Upload";
       }
     } catch (error) {
       console.error("Error uploading image:", error);
-      imageMessage.innerHTML =
-        '<p class="error-message">✗ An error occurred. Please try again.</p>';
+      setMessage(
+        imageMessage,
+        "✗ An error occurred. Please try again.",
+        "error-message",
+      );
       uploadBtn.disabled = false;
       uploadBtn.textContent = "Upload";
     }

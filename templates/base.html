@@ -162,6 +162,30 @@
         }
       }
 
+      // Safely render status messages without innerHTML (prevents DOM XSS)
+      function setMessage(element, text, className, options = {}) {
+        if (!element) return;
+        element.replaceChildren();
+        if (!text) return;
+
+        const el = document.createElement(options.tag || "p");
+        if (className) el.className = className;
+        if (options.style) el.style.cssText = options.style;
+        el.textContent = text;
+
+        if (options.link) {
+          const link = document.createElement("a");
+          link.href = options.link.href;
+          link.textContent = options.link.text;
+          el.appendChild(link);
+          if (options.suffix) {
+            el.appendChild(document.createTextNode(options.suffix));
+          }
+        }
+
+        element.appendChild(el);
+      }
+
       // Check login status on page load
       checkLoginStatus();
 

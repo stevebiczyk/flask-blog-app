@@ -67,8 +67,11 @@ block content %}
     const button = this.querySelector('button[type="submit"]');
 
     if (!title || !content) {
-      messageDiv.innerHTML =
-        '<p class="error">Both title and content are required.</p>';
+      setMessage(
+        messageDiv,
+        "Both title and content are required.",
+        "error",
+      );
       return;
     }
 
@@ -88,19 +91,21 @@ block content %}
       const data = await response.json();
 
       if (response.ok) {
-        messageDiv.innerHTML =
-          '<p class="success">Post updated successfully! Redirecting...</p>';
+        setMessage(
+          messageDiv,
+          "Post updated successfully! Redirecting...",
+          "success",
+        );
         setTimeout(function () {
           window.location.href = "/";
         }, 1000);
       } else {
-        messageDiv.innerHTML = '<p class="error">' + data.error + "</p>";
+        setMessage(messageDiv, data.error || "Failed to update post.", "error");
         button.disabled = false;
         button.textContent = "Update Post";
       }
     } catch (error) {
-      messageDiv.innerHTML =
-        '<p class="error">An error occurred. Please try again.</p>';
+      setMessage(messageDiv, "An error occurred. Please try again.", "error");
       button.disabled = false;
       button.textContent = "Update Post";
     }

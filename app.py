@@ -8,6 +8,8 @@ from routes.likes import likes_bp
 import os
 from dotenv import load_dotenv
 import markdown as md
+from markupsafe import Markup
+import nh3
 
 from utils.image_handler import init_upload_folders
 
@@ -25,10 +27,38 @@ app.register_blueprint(comments_bp, url_prefix='/api')
 app.register_blueprint(tags_bp, url_prefix='/api')
 app.register_blueprint(likes_bp, url_prefix='/api')
 
+ALLOWED_MARKDOWN_TAGS = {
+    'h1', 'h2', 'h3', 'h4', 'h5', 'h6',
+    'p', 'br', 'hr', 'blockquote', 'pre', 'code',
+    'div', 'span', 'em', 'strong', 'del', 's', 'sub', 'sup',
+    'ul', 'ol', 'li',
+    'a', 'img',
+    'table', 'thead', 'tbody', 'tr', 'th', 'td',
+}
+
+ALLOWED_MARKDOWN_ATTRIBUTES = {
+    'a': {'href', 'title'},
+    'img': {'src', 'alt', 'title'},
+    'code': {'class'},
+    'pre': {'class'},
+    'div': {'class'},
+    'span': {'class'},
+}
+
 @app.template_filter('markdown')
 def markdown_filter(text):
-    """Convert markdown text to HTML"""
-    return md.markdown(text, extensions=['fenced_code', 'codehilite'])
+    """Convert markdown text to sanitized HTML"""
+    if not text:
+        return Markup('')
+    raw_html = md.markdown(text, extensions=['fenced_code', 'codehilite'])
+    clean_html = nh3.clean(
+        raw_html,
+        tags=ALLOWED_MARKDOWN_TAGS,
+        attributes=ALLOWED_MARKDOWN_ATTRIBUTES,
+        url_schemes={'http', 'https', 'mailto'},
+        link_rel='noopener noreferrer',
+    )
+    return Markup(clean_html)
 
 @app.route('/')
 def home():

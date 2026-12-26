@@ -59,7 +59,7 @@ content %}
     </div>
 
     <div class="post-content markdown-content">
-      {{ post.content|markdown | safe }}
+      {{ post.content|markdown }}
     </div>
 
     <!-- Likes Section -->
@@ -146,7 +146,7 @@ content %}
                 console.log("Comment content:", content);
 
                 if (!content) {
-                  messageDiv.innerHTML = '<p class="error">Please leave a comment...</p>';
+                  setMessage(messageDiv, "Please leave a comment...", "error");
                   return;
                 }
 
@@ -170,7 +170,7 @@ content %}
                   console.log("Response data:", data);
 
                   if (response.ok) {
-                    messageDiv.innerHTML = '<p class="success">Comment posted!</p>';
+                    setMessage(messageDiv, "Comment posted!", "success");
                     textarea.value = "";
                     // Reload the page to show the new comment
                     setTimeout(() => {
@@ -178,13 +178,12 @@ content %}
                     }, 1000);
                   } else {
                     console.error("Error posting comment:", data);
-                    messageDiv.innerHTML = '<p class="error">' + data.error + "</p>";
+                    setMessage(messageDiv, data.error || "Failed to post comment.", "error");
                     button.disabled = false;
                     button.textContent = "Post Comment";
                   }
                 } catch (error) {
-                  messageDiv.innerHTML =
-                    '<p class="error">Failed to post comment. Please try again.</p>';
+                  setMessage(messageDiv, "Failed to post comment. Please try again.", "error");
                   button.disabled = false;
                   button.textContent = "Post Comment";
                 }

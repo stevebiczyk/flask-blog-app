@@ -44,17 +44,24 @@ block content %}
         const messageDiv = document.getElementById("message");
 
         if (response.ok) {
-          messageDiv.innerHTML =
-            '<p class="success">Registration successful! Welcome, ' +
-            data.user.username +
-            '! You can now <a href="/login">log in</a>.</p>';
+          setMessage(
+            messageDiv,
+            "Registration successful! Welcome, " +
+              data.user.username +
+              "! You can now ",
+            "success",
+            { link: { href: "/login", text: "log in" }, suffix: "." },
+          );
         } else {
-          messageDiv.innerHTML = `<p class="error">${data.error}</p>`;
+          setMessage(messageDiv, data.error || "Registration failed.", "error");
         }
       } catch (error) {
         console.error("Error:", error);
-        document.getElementById("message").innerHTML =
-          '<p class="error">An unexpected error occurred. Please try again.</p>';
+        setMessage(
+          document.getElementById("message"),
+          "An unexpected error occurred. Please try again.",
+          "error",
+        );
       }
     });
 </script>

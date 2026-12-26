@@ -91,15 +91,19 @@
     .getElementById("cover-image")
     .addEventListener("change", function () {
       const coverMessage = document.getElementById("cover-message");
-      coverMessage.innerHTML = ""; // Clear previous messages
+      setMessage(coverMessage, ""); // Clear previous messages
 
       if (this.files && this.files[0]) {
         const file = this.files[0];
 
         // Validate file type
         if (!allowedTypes.includes(file.type)) {
-          coverMessage.innerHTML =
-            '<p class="error" style="color: #f44336; margin-top: 0.5rem;">Invalid file type. Please upload PNG, JPG, GIF, or WebP.</p>';
+          setMessage(
+            coverMessage,
+            "Invalid file type. Please upload PNG, JPG, GIF, or WebP.",
+            "error",
+            { style: "color: #f44336; margin-top: 0.5rem;" },
+          );
           this.value = "";
           document.getElementById("cover-preview").style.display = "none";
           return;
@@ -107,8 +111,12 @@
 
         // Validate file size (5MB max)
         if (file.size > 5 * 1024 * 1024) {
-          coverMessage.innerHTML =
-            '<p class="error" style="color: #f44336; margin-top: 0.5rem;">File size exceeds 5MB limit.</p>';
+          setMessage(
+            coverMessage,
+            "File size exceeds 5MB limit.",
+            "error",
+            { style: "color: #f44336; margin-top: 0.5rem;" },
+          );
           this.value = "";
           document.getElementById("cover-preview").style.display = "none";
           return;
@@ -143,20 +151,22 @@
       //const button = this .querySelector('button[type="submit"]');
 
       // Clear previous messages
-      messageDiv.innerHTML = "";
+      setMessage(messageDiv, "");
 
       // Validate title
       if (!title) {
-        messageDiv.innerHTML =
-          '<p class="error" style="color: #f44336;">✗ Title is required.</p>';
+        setMessage(messageDiv, "✗ Title is required.", "error", {
+          style: "color: #f44336;",
+        });
         document.getElementById("title").focus();
         return;
       }
 
       // Validate content
       if (!content) {
-        messageDiv.innerHTML =
-          '<p class="error" style="color: #f44336;">✗ Content is required.</p>';
+        setMessage(messageDiv, "✗ Content is required.", "error", {
+          style: "color: #f44336;",
+        });
         simplemde.codemirror.focus();
         return;
       }
@@ -190,23 +200,33 @@
         const data = await response.json();
 
         if (response.ok) {
-          messageDiv.innerHTML =
-            '<p class="success" style="color: #4CAF50;">✓ Post created successfully! Redirecting...</p>';
+          setMessage(
+            messageDiv,
+            "✓ Post created successfully! Redirecting...",
+            "success",
+            { style: "color: #4CAF50;" },
+          );
           setTimeout(function () {
             window.location.href = "/";
           }, 1000);
         } else {
-          messageDiv.innerHTML =
-            '<p class="error" style="color: #f44336;">✗ ' +
-            (data.error || "Failed to create post") +
-            "</p>";
+          setMessage(
+            messageDiv,
+            "✗ " + (data.error || "Failed to create post"),
+            "error",
+            { style: "color: #f44336;" },
+          );
           button.disabled = false;
           button.textContent = "Create Post";
         }
       } catch (error) {
         console.error("Error creating post:", error);
-        messageDiv.innerHTML =
-          '<p class="error" style="color: #f44336;">✗ An error occurred. Please try again.</p>';
+        setMessage(
+          messageDiv,
+          "✗ An error occurred. Please try again.",
+          "error",
+          { style: "color: #f44336;" },
+        );
         button.disabled = false;
         button.textContent = "Create Post";
       }

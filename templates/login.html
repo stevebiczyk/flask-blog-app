@@ -42,17 +42,20 @@ block content %}
         const messageDiv = document.getElementById("message");
 
         if (response.ok) {
-          messageDiv.innerHTML = '<p class="success">' + data.message + "</p>";
+          setMessage(messageDiv, data.message || "Login successful", "success");
           // Redirect to home after a 1 second delay
           setTimeout(() => {
             window.location.href = "/";
           }, 1000);
         } else {
-          messageDiv.innerHTML = '<p class="error">' + data.error + "</p>";
+          setMessage(messageDiv, data.error || "Login failed.", "error");
         }
       } catch (error) {
-        document.getElementById("message").innerHTML =
-          '<p class="error">An error occurred. Please try again.</p>';
+        setMessage(
+          document.getElementById("message"),
+          "An error occurred. Please try again.",
+          "error",
+        );
       }
     });
 </script>
