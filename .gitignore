@@ -22,3 +22,6 @@ static/uploads/posts/*
 .pytest_cache/
 .coverage
 htmlcov/
+
+# Local directory listing dump
+structure.txt
