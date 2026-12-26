@@ -8,7 +8,7 @@ block content %}
   <div class="liked-posts-list">
     {% for post in posts %}
     <article class="liked-post">
-      <h3><a href="/">{{ post.title }}</a></h3>
+      <h3><a href="/post/{{ post.id }}">{{ post.title }}</a></h3>
       <div class="post-meta">
         <span class="author"
           >By

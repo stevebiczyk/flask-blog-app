@@ -137,7 +137,7 @@ def home():
         conn = get_db_connection()
         cur = conn.cursor()
         
-        # Get all posts with user information and like counts
+        # Get all posts with user information, like counts, and comment counts
         cur.execute('''
             SELECT 
                 posts.id,
@@ -148,11 +148,13 @@ def home():
                 users.username,
                 users.id as user_id,
                 users.profile_image,
-                COUNT(DISTINCT likes.user_id) as like_count
+                COUNT(DISTINCT likes.user_id) as like_count,
+                COUNT(DISTINCT comments.id) as comment_count
             FROM posts
             JOIN users ON posts.user_id = users.id
             LEFT JOIN likes ON posts.id = likes.post_id
-            GROUP BY posts.id, posts.title, posts.content, posts.created_at, users.username, users.id
+            LEFT JOIN comments ON posts.id = comments.post_id
+            GROUP BY posts.id, posts.title, posts.content, posts.cover_image, posts.created_at, users.username, users.id, users.profile_image
             ORDER BY posts.created_at DESC
         ''')
         
@@ -167,26 +169,9 @@ def home():
             )
             user_liked_posts = {row['post_id'] for row in cur.fetchall()}
         
-        # get comments and tags for each post
+        # Attach like status and tags for each post
         for post in posts:
-            # Check if the current user liked the post
             post['liked_by_user'] = post['id'] in user_liked_posts
-            
-            # Get comments for the post
-            cur.execute('''
-                SELECT 
-                    comments.id,
-                    comments.content,
-                    comments.created_at,
-                    users.username
-                FROM comments
-                JOIN users ON comments.user_id = users.id
-                WHERE comments.post_id = %s
-                ORDER BY comments.created_at ASC
-            ''', (post['id'],))
-            post['comments'] = cur.fetchall()
-        
-        # Get tags for each post
             cur.execute('''
                 SELECT tags.id,
                        tags.name
@@ -206,6 +191,79 @@ def home():
         app.logger.exception('Error loading home page')
         return render_template('index.html', posts=[], error='Unable to load posts right now.')
     
+@app.route('/post/<int:post_id>')
+def post_detail(post_id):
+    """Display a single post with full Markdown, likes, tags, and comments."""
+    try:
+        conn = get_db_connection()
+        cur = conn.cursor()
+
+        cur.execute('''
+            SELECT
+                posts.id,
+                posts.title,
+                posts.content,
+                posts.cover_image,
+                posts.created_at,
+                posts.updated_at,
+                users.username,
+                users.id as user_id,
+                users.profile_image,
+                COUNT(DISTINCT likes.user_id) as like_count
+            FROM posts
+            JOIN users ON posts.user_id = users.id
+            LEFT JOIN likes ON posts.id = likes.post_id
+            WHERE posts.id = %s
+            GROUP BY posts.id, posts.title, posts.content, posts.cover_image, posts.created_at, posts.updated_at, users.username, users.id, users.profile_image
+        ''', (post_id,))
+
+        post = cur.fetchone()
+        if not post:
+            cur.close()
+            conn.close()
+            return render_template('error.html', code=404, title='Post Not Found', message='The requested post does not exist.'), 404
+
+        post['liked_by_user'] = False
+        if 'user_id' in session:
+            cur.execute(
+                'SELECT 1 FROM likes WHERE user_id = %s AND post_id = %s',
+                (session['user_id'], post_id)
+            )
+            post['liked_by_user'] = cur.fetchone() is not None
+
+        cur.execute('''
+            SELECT
+                comments.id,
+                comments.user_id,
+                comments.content,
+                comments.created_at,
+                users.username,
+                users.profile_image
+            FROM comments
+            JOIN users ON comments.user_id = users.id
+            WHERE comments.post_id = %s
+            ORDER BY comments.created_at ASC
+        ''', (post_id,))
+        post['comments'] = cur.fetchall()
+
+        cur.execute('''
+            SELECT tags.id, tags.name
+            FROM tags
+            JOIN post_tags ON tags.id = post_tags.tag_id
+            WHERE post_tags.post_id = %s
+            ORDER BY tags.name ASC
+        ''', (post_id,))
+        post['tags'] = cur.fetchall()
+
+        cur.close()
+        conn.close()
+
+        return render_template('post_detail.html', post=post)
+
+    except Exception:
+        app.logger.exception('Error loading post %s', post_id)
+        return render_template('error.html', code=500, title='Server Error', message='Unable to load post right now.'), 500
+
 @app.route('/tags')
 def all_tags_page():
     try:
