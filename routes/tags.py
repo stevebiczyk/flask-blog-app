@@ -1,4 +1,4 @@
-from flask import Blueprint, request, jsonify, session, current_app
+from flask import Blueprint, jsonify, current_app
 from db.connection import get_db_connection
 
 tags_bp = Blueprint('tags', __name__)

@@ -49,17 +49,23 @@
             <li><a href="/">Home</a></li>
             <li><a href="/tags">Tags</a></li>
             <li><a href="/search">Search</a></li>
+            {% if current_user %}
             <li><a href="/settings">⚙️ Settings</a></li>
-            <li id="nav-register"><a href="/register">Register</a></li>
-            <li id="nav-login"><a href="/login">Login</a></li>
-            <li id="nav-user" style="display: none">
+            <li id="nav-user" class="is-logged-in">
               <a href="/create-post" class="create-post-link">Create Post</a>
               <a href="/liked-posts" class="liked-link">Liked Posts</a>
-              <a href="#" id="nav-profile-link" class="profile-link"
+              <a
+                href="/user/{{ current_user.username }}"
+                id="nav-profile-link"
+                class="profile-link"
                 >My Profile</a
               >
               <button onclick="logout()" class="logout-btn">Logout</button>
             </li>
+            {% else %}
+            <li id="nav-register"><a href="/register">Register</a></li>
+            <li id="nav-login"><a href="/login">Login</a></li>
+            {% endif %}
           </ul>
         </div>
       </div>
@@ -162,30 +168,6 @@
           });
       }
 
-      //Check if user is logged in when page loads
-      async function checkLoginStatus() {
-        try {
-          const response = await fetch("/api/me");
-          if (response.ok) {
-            const data = await response.json();
-            // User is logged in
-            document.getElementById("nav-login").style.display = "none";
-            document.getElementById("nav-register").style.display = "none";
-            const navUser = document.getElementById("nav-user");
-            navUser.style.display = "";
-            navUser.classList.add("is-logged-in");
-            // document.getElementById("nav-username").textContent =
-            // "Welcome," + data.user.username;
-
-            // Set profile link
-            const profileLink = document.getElementById("nav-profile-link");
-            profileLink.href = "/user/" + data.user.username;
-          }
-        } catch (error) {
-          console.error("Error checking login status:", error);
-        }
-      }
-
       async function logout() {
         try {
           await fetch("/api/logout", {
@@ -222,9 +204,6 @@
 
         element.appendChild(el);
       }
-
-      // Check login status on page load
-      checkLoginStatus();
 
       // ============================================================================
       // MOBILE MENU FUNCTIONALITY

@@ -3,9 +3,6 @@ from db.connection import get_db_connection
 import bcrypt
 import psycopg2
 import re
-import sys
-import os
-sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from utils.image_handler import save_profile_image, delete_image
 
 users_bp = Blueprint('users', __name__)
@@ -234,93 +231,3 @@ def upload_profile_image():
             delete_image(image_path)
         
         return jsonify({'error': 'Server error occurred. Please try again.'}), 500
-
-# @users_bp.route('/me', methods=['GET'])
-# def get_current_user():
-#     if 'user_id' not in session:
-#         return jsonify({'error': 'Not logged in'}), 401
-    
-#     try:
-#         conn = get_db_connection()
-#         cur = conn.cursor()
-#         cur.execute('SELECT id, username, email, created_at FROM users WHERE id = %s', (session['user_id'],))
-#         user = cur.fetchone()
-#         cur.close()
-#         conn.close()
-        
-#         if not user:
-#             return jsonify({'error': 'User not found'}), 404
-        
-#         return jsonify({'user': user}), 200
-    
-#     except Exception as e:
-#         return jsonify({'error': str(e)}), 500
-
-
-# @users_bp.route('/users', methods=['GET'])
-# def get_users():
-#     try:
-#         conn = get_db_connection()
-#         cur = conn.cursor()
-#         cur.execute('SELECT id, username, email, created_at FROM users ORDER BY created_at DESC')
-#         users = cur.fetchall()
-#         cur.close()
-#         conn.close()
-        
-#         return jsonify({'users': users})
-        
-#     except Exception as e:
-#         return jsonify({'error': str(e)}), 500
-    
-# @users_bp.route('/profile/upload_image', methods=['POST'])
-# def upload_profile_image():
-#     """ Upload or update profile picture """
-#     # Check if user is authenticated
-#     if 'user_id' not in session:
-#         return jsonify({'error': 'You must be logged in to upload a profile image'}), 401
-    
-#     if 'profile_image' not in request.files:
-#         return jsonify({'error': 'No image file provided'}), 400
-    
-#     file = request.files['profile_image']
-    
-#     if file.filename == '':
-#         return jsonify({'error': 'No file selected'}), 400
-    
-#     try:
-#         # Save and process the profile image
-#         image_path = save_profile_image(file)
-        
-#         if not image_path:
-#             return jsonify({'error': 'Invalid image file type'}), 400
-        
-#         conn = get_db_connection()
-#         cur = conn.cursor()
-        
-#         # Get current profile image to delete if exists
-#         cur.execute('SELECT profile_image FROM users WHERE id = %s', (session['user_id'],))
-#         user = cur.fetchone()
-#         old_image = user['profile_image'] if user else None
-        
-#         # Update user's profile image path in the database
-#         cur.execute(
-#             'UPDATE users SET profile_image = %s WHERE id = %s',
-#             (image_path, session['user_id'])
-#         )
-        
-#         conn.commit()
-#         cur.close()
-#         conn.close()
-        
-#         # Delete old profile image file if it exists
-#         if old_image:
-#             delete_image(old_image)
-        
-#         return jsonify({
-#             'message': 'Profile picture updated successfully',
-#             'image_path': f"/{image_path}"
-#         }), 200
-        
-#     except Exception as e:
-#         return jsonify({'error': str(e)}), 500
-    

@@ -171,14 +171,6 @@
         return;
       }
 
-      // Parse tags from comma-separated string
-      const tags = tagsInput
-        ? tagsInput
-            .split(",")
-            .map((t) => t.trim())
-            .filter((t) => t)
-        : [];
-
       // Disable button during submission
       button.disabled = true;
       button.textContent = "Creating post...";

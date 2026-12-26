@@ -1,8 +1,5 @@
 from flask import Blueprint, request, jsonify, session, current_app
 from db.connection import get_db_connection
-import sys
-import os
-sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from utils.image_handler import save_post_image, delete_image
 
 posts_bp = Blueprint('posts', __name__)

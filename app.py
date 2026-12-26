@@ -34,6 +34,18 @@ app.config['SESSION_COOKIE_SAMESITE'] = 'Lax'
 
 csrf = CSRFProtect(app)
 
+@app.context_processor
+def inject_current_user():
+    """Expose logged-in user info from the session to all templates."""
+    if 'user_id' in session and 'username' in session:
+        return {
+            'current_user': {
+                'id': session['user_id'],
+                'username': session['username'],
+            }
+        }
+    return {'current_user': None}
+
 # Register blueprints
 app.register_blueprint(users_bp, url_prefix='/api')
 app.register_blueprint(posts_bp, url_prefix='/api')
@@ -505,20 +517,6 @@ def settings_page():
         app.logger.exception('Error loading settings page')
         return render_template('error.html', code=500, title='Server Error', message='Unable to load settings right now.'), 500
 
-@app.route('/test-db')
-def test_db():
-    try:
-        conn = get_db_connection()
-        cur = conn.cursor()
-        cur.execute('SELECT NOW()')
-        result = cur.fetchone()
-        cur.close()
-        conn.close()
-        return jsonify({'success': True, 'database_time': str(result['now']), 'message': 'Database connection successful!'})
-    except Exception:
-        app.logger.exception('Database health check failed')
-        return jsonify({'success': False, 'error': 'Database connection failed'}), 500
-    
 with app.app_context():
     init_upload_folders()
     
