@@ -2814,6 +2814,153 @@ button:hover {
   color: var(--text-tertiary);
 }
 
+/* Profile Bio, Account Danger Zone & Reading Time */
+
+.profile-header-top {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 1rem;
+  margin-bottom: 0.5rem;
+}
+
+.profile-header-top h2 {
+  margin-bottom: 0;
+}
+
+.profile-edit-link {
+  display: inline-block;
+  padding: 0.35rem 0.85rem;
+  border-radius: 6px;
+  border: 1px solid var(--accent-primary);
+  color: var(--accent-primary);
+  text-decoration: none;
+  font-size: 0.9rem;
+  font-weight: 500;
+}
+
+.profile-edit-link:hover {
+  background-color: var(--accent-primary);
+  color: white;
+}
+
+.profile-bio {
+  color: var(--text-secondary);
+  margin-bottom: 0.75rem;
+  line-height: 1.5;
+  white-space: pre-line;
+}
+
+.reading-time {
+  color: var(--text-tertiary);
+}
+
+.form-message {
+  margin-top: 1rem;
+}
+
+.danger-zone {
+  border-color: var(--error);
+}
+
+.danger-zone h3 {
+  color: var(--error);
+}
+
+.danger-description {
+  color: var(--text-secondary);
+  margin-bottom: 1.25rem;
+  font-size: 0.95rem;
+}
+
+.danger-btn {
+  background-color: var(--error);
+  color: white;
+}
+
+.danger-btn:hover {
+  background-color: var(--error-hover);
+}
+
+/* Pygments Syntax Highlighting (codehilite) */
+
+.codehilite {
+  background-color: #2c3e50;
+  color: #ecf0f1;
+  border-radius: 6px;
+  margin-bottom: 1rem;
+  overflow-x: auto;
+}
+
+.codehilite pre {
+  margin: 0;
+  padding: 1rem;
+  background-color: transparent;
+}
+
+.codehilite .c,
+.codehilite .c1,
+.codehilite .cm,
+.codehilite .cp {
+  color: #95a5a6;
+  font-style: italic;
+}
+
+.codehilite .k,
+.codehilite .kc,
+.codehilite .kd,
+.codehilite .kn,
+.codehilite .kp,
+.codehilite .kr,
+.codehilite .kt {
+  color: #c792ea;
+  font-weight: 600;
+}
+
+.codehilite .s,
+.codehilite .s1,
+.codehilite .s2,
+.codehilite .sa,
+.codehilite .sb,
+.codehilite .sc,
+.codehilite .sd,
+.codehilite .se,
+.codehilite .sh {
+  color: #c3e88d;
+}
+
+.codehilite .m,
+.codehilite .mf,
+.codehilite .mh,
+.codehilite .mi,
+.codehilite .mo {
+  color: #f78c6c;
+}
+
+.codehilite .nf,
+.codehilite .fm {
+  color: #82aaff;
+}
+
+.codehilite .nc,
+.codehilite .nn {
+  color: #ffcb6b;
+}
+
+.codehilite .nb,
+.codehilite .bp {
+  color: #89ddff;
+}
+
+.codehilite .o,
+.codehilite .ow {
+  color: #89ddff;
+}
+
+.codehilite .err {
+  color: #ff5370;
+}
+
 /* Footer */
 
 footer {

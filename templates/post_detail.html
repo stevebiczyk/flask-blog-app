@@ -33,6 +33,7 @@
           {% if post.updated_at and post.updated_at != post.created_at %}
           <span class="date updated-date">Updated {{ post.updated_at.strftime('%B %d, %Y') }}</span>
           {% endif %}
+          <span class="reading-time">{{ post.content|reading_time }}</span>
         </div>
       </div>
 

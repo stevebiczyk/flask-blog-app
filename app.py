@@ -87,6 +87,15 @@ def markdown_filter(text):
     )
     return Markup(clean_html)
 
+@app.template_filter('reading_time')
+def reading_time_filter(text):
+    """Estimate reading time in minutes (~200 words per minute)."""
+    if not text:
+        return '1 min read'
+    words = len(text.split())
+    minutes = max(1, math.ceil(words / 200))
+    return f'{minutes} min read'
+
 @app.errorhandler(CSRFError)
 def handle_csrf_error(e):
     if request.path.startswith('/api/'):
@@ -200,6 +209,7 @@ def home():
                     posts.content,
                     posts.cover_image,
                     posts.created_at,
+                    posts.updated_at,
                     users.username,
                     users.id as user_id,
                     users.profile_image,
@@ -209,7 +219,7 @@ def home():
                 JOIN users ON posts.user_id = users.id
                 LEFT JOIN likes ON posts.id = likes.post_id
                 LEFT JOIN comments ON posts.id = comments.post_id
-                GROUP BY posts.id, posts.title, posts.content, posts.cover_image, posts.created_at, users.username, users.id, users.profile_image
+                GROUP BY posts.id, posts.title, posts.content, posts.cover_image, posts.created_at, posts.updated_at, users.username, users.id, users.profile_image
                 ORDER BY {order_by}
                 LIMIT %s OFFSET %s
             ''', (pagination['limit'], pagination['offset']))
@@ -460,7 +470,7 @@ def user_profile(username):
     try:
         with db_cursor() as cur:
             cur.execute('''
-                SELECT id, username, email, profile_image, created_at 
+                SELECT id, username, email, profile_image, bio, created_at 
                 FROM users 
                 WHERE username = %s
             ''', (username,))
@@ -569,7 +579,7 @@ def settings_page():
     try:
         with db_cursor() as cur:
             cur.execute('''
-                SELECT id, username, email, profile_image 
+                SELECT id, username, email, profile_image, bio 
                 FROM users 
                 WHERE id = %s
             ''', (session['user_id'],))

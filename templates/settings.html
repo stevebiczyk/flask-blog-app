@@ -42,11 +42,102 @@ block content %}
   </div>
 
   <div class="settings-section">
-    <h3>Account Information</h3>
-    <div class="account-info">
-      <p><strong>Username:</strong> {{ user.username }}</p>
-      <p><strong>Email:</strong> {{ user.email }}</p>
-    </div>
+    <h3>Profile Information</h3>
+    <form id="profile-info-form">
+      <div class="form-group">
+        <label for="username-display">Username</label>
+        <input type="text" id="username-display" value="{{ user.username }}" disabled />
+      </div>
+      <div class="form-group">
+        <label for="email">Email</label>
+        <input
+          type="email"
+          id="email"
+          name="email"
+          value="{{ user.email }}"
+          required
+          maxlength="255"
+        />
+      </div>
+      <div class="form-group">
+        <label for="bio">Bio</label>
+        <textarea
+          id="bio"
+          name="bio"
+          rows="4"
+          maxlength="500"
+          placeholder="Tell readers a bit about yourself..."
+        >{{ user.bio or '' }}</textarea>
+        <small class="form-help">Max 500 characters. Displayed on your profile page.</small>
+      </div>
+      <button type="submit" id="save-profile-btn">Save Profile</button>
+    </form>
+    <div id="profile-message" class="form-message"></div>
+  </div>
+
+  <div class="settings-section">
+    <h3>Change Password</h3>
+    <form id="password-form">
+      <div class="form-group">
+        <label for="current-password">Current Password</label>
+        <input
+          type="password"
+          id="current-password"
+          name="current_password"
+          required
+          autocomplete="current-password"
+        />
+      </div>
+      <div class="form-group">
+        <label for="new-password">New Password</label>
+        <input
+          type="password"
+          id="new-password"
+          name="new_password"
+          required
+          minlength="8"
+          autocomplete="new-password"
+        />
+        <small class="form-help">Must be at least 8 characters long.</small>
+      </div>
+      <div class="form-group">
+        <label for="confirm-password">Confirm New Password</label>
+        <input
+          type="password"
+          id="confirm-password"
+          name="confirm_password"
+          required
+          minlength="8"
+          autocomplete="new-password"
+        />
+      </div>
+      <button type="submit" id="change-password-btn">Update Password</button>
+    </form>
+    <div id="password-message" class="form-message"></div>
+  </div>
+
+  <div class="settings-section danger-zone">
+    <h3>Danger Zone</h3>
+    <p class="danger-description">
+      Deleting your account permanently removes your profile, posts, comments,
+      likes, and uploaded images. This action cannot be undone.
+    </p>
+    <form id="delete-account-form">
+      <div class="form-group">
+        <label for="delete-password">Enter your password to confirm</label>
+        <input
+          type="password"
+          id="delete-password"
+          name="password"
+          required
+          autocomplete="current-password"
+        />
+      </div>
+      <button type="submit" id="delete-account-btn" class="danger-btn">
+        Delete Account
+      </button>
+    </form>
+    <div id="delete-account-message" class="form-message"></div>
   </div>
 </div>
 
@@ -180,6 +271,139 @@ block content %}
       );
       uploadBtn.disabled = false;
       uploadBtn.textContent = "Upload";
+    }
+  });
+
+  // Update profile information (email & bio)
+  const profileInfoForm = document.getElementById("profile-info-form");
+  const profileMessage = document.getElementById("profile-message");
+  const saveProfileBtn = document.getElementById("save-profile-btn");
+
+  profileInfoForm.addEventListener("submit", async function (e) {
+    e.preventDefault();
+    setMessage(profileMessage, "");
+
+    const email = document.getElementById("email").value.trim();
+    const bio = document.getElementById("bio").value.trim();
+
+    saveProfileBtn.disabled = true;
+    saveProfileBtn.textContent = "Saving...";
+
+    try {
+      const response = await fetch("/api/profile", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email, bio }),
+      });
+      const data = await response.json();
+
+      if (response.ok) {
+        setMessage(profileMessage, "✓ Profile updated successfully!", "success");
+        showToast("Profile updated.", "success");
+      } else {
+        setMessage(profileMessage, data.error || "Failed to update profile.", "error");
+      }
+    } catch (error) {
+      setMessage(profileMessage, "An error occurred. Please try again.", "error");
+    } finally {
+      saveProfileBtn.disabled = false;
+      saveProfileBtn.textContent = "Save Profile";
+    }
+  });
+
+  // Change password
+  const passwordForm = document.getElementById("password-form");
+  const passwordMessage = document.getElementById("password-message");
+  const changePasswordBtn = document.getElementById("change-password-btn");
+
+  passwordForm.addEventListener("submit", async function (e) {
+    e.preventDefault();
+    setMessage(passwordMessage, "");
+
+    const currentPassword = document.getElementById("current-password").value;
+    const newPassword = document.getElementById("new-password").value;
+    const confirmPassword = document.getElementById("confirm-password").value;
+
+    if (newPassword !== confirmPassword) {
+      setMessage(passwordMessage, "New passwords do not match.", "error");
+      return;
+    }
+
+    changePasswordBtn.disabled = true;
+    changePasswordBtn.textContent = "Updating...";
+
+    try {
+      const response = await fetch("/api/account/password", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          current_password: currentPassword,
+          new_password: newPassword,
+        }),
+      });
+      const data = await response.json();
+
+      if (response.ok) {
+        passwordForm.reset();
+        setMessage(passwordMessage, "✓ Password updated successfully!", "success");
+        showToast("Password updated.", "success");
+      } else {
+        setMessage(passwordMessage, data.error || "Failed to update password.", "error");
+      }
+    } catch (error) {
+      setMessage(passwordMessage, "An error occurred. Please try again.", "error");
+    } finally {
+      changePasswordBtn.disabled = false;
+      changePasswordBtn.textContent = "Update Password";
+    }
+  });
+
+  // Delete account
+  const deleteAccountForm = document.getElementById("delete-account-form");
+  const deleteAccountMessage = document.getElementById("delete-account-message");
+  const deleteAccountBtn = document.getElementById("delete-account-btn");
+
+  deleteAccountForm.addEventListener("submit", async function (e) {
+    e.preventDefault();
+    setMessage(deleteAccountMessage, "");
+
+    const password = document.getElementById("delete-password").value;
+    if (!password) {
+      setMessage(deleteAccountMessage, "Please enter your password.", "error");
+      return;
+    }
+
+    const confirmed = await confirmAction(
+      "Permanently delete your account and all your posts, comments, and likes? This cannot be undone.",
+      { title: "Delete Account", confirmText: "Delete Account", danger: true },
+    );
+    if (!confirmed) return;
+
+    deleteAccountBtn.disabled = true;
+    deleteAccountBtn.textContent = "Deleting...";
+
+    try {
+      const response = await fetch("/api/account", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ password }),
+      });
+      const data = await response.json();
+
+      if (response.ok) {
+        showToast("Account deleted.", "info");
+        setTimeout(() => {
+          window.location.href = "/";
+        }, 800);
+      } else {
+        setMessage(deleteAccountMessage, data.error || "Failed to delete account.", "error");
+        deleteAccountBtn.disabled = false;
+        deleteAccountBtn.textContent = "Delete Account";
+      }
+    } catch (error) {
+      setMessage(deleteAccountMessage, "An error occurred. Please try again.", "error");
+      deleteAccountBtn.disabled = false;
+      deleteAccountBtn.textContent = "Delete Account";
     }
   });
 </script>

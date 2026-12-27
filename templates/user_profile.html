@@ -16,7 +16,15 @@ Blog{% endblock %} {% block content %}
       {% endif %}
     </div>
     <div class="profile-info">
-      <h2>{{ user.username }}</h2>
+      <div class="profile-header-top">
+        <h2>{{ user.username }}</h2>
+        {% if current_user and current_user.id == user.id %}
+        <a href="/settings" class="profile-edit-link">Edit Profile</a>
+        {% endif %}
+      </div>
+      {% if user.bio %}
+      <p class="profile-bio">{{ user.bio }}</p>
+      {% endif %}
       <p class="profile-meta">
         Member since: {{ user.created_at.strftime('%B %d, %Y') }}
       </p>
@@ -42,6 +50,10 @@ Blog{% endblock %} {% block content %}
         <h4><a href="/post/{{ post.id }}">{{ post.title }}</a></h4>
         <div class="post-meta">
           <span class="date">{{ post.created_at.strftime('%B %d, %Y') }}</span>
+          {% if post.updated_at and post.updated_at != post.created_at %}
+          <span class="updated-date">Updated {{ post.updated_at.strftime('%B %d, %Y') }}</span>
+          {% endif %}
+          <span class="reading-time">{{ post.content|reading_time }}</span>
           <span class="likes">❤️ {{ post.like_count }}</span>
           {% if post.comment_count is defined %}
           <span class="comments">
