@@ -53,6 +53,7 @@
             <li><a href="/settings">⚙️ Settings</a></li>
             <li id="nav-user" class="is-logged-in">
               <a href="/create-post" class="create-post-link">Create Post</a>
+              <a href="/drafts" class="liked-link">Drafts</a>
               <a href="/liked-posts" class="liked-link">Liked Posts</a>
               <a
                 href="/user/{{ current_user.username }}"
@@ -330,7 +331,7 @@
     </div>
     <footer>
       <div class="container">
-        <p>&copy; 2024 My Blog - Learning PostgreSQL with Flask</p>
+        <p>&copy; {{ current_year }} My Blog</p>
       </div>
     </footer>
   </body>

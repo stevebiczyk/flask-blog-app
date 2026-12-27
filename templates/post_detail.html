@@ -2,6 +2,12 @@
 {% block title %}{{ post.title }} - My Blog{% endblock %}
 {% block content %}
 <div class="post-detail-container">
+  {% if post.is_draft %}
+  <div class="draft-banner" role="status">
+    <span><strong>Draft</strong> — Only you can see this post until it is published.</span>
+    <a href="/edit-post/{{ post.id }}" class="edit-btn">Edit &amp; Publish</a>
+  </div>
+  {% endif %}
   <article class="post post-detail">
     {% if post.cover_image %}
     <div class="post-cover-container">

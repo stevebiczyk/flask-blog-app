@@ -88,7 +88,32 @@
       </small>
     </div>
 
-    <button type="submit" class="submit-btn">Update Post</button>
+    <div class="form-group draft-controls">
+      <label class="checkbox-label">
+        <input
+          type="checkbox"
+          id="is-draft"
+          name="is_draft"
+          {% if post.is_draft %}checked{% endif %}
+        />
+        Save as draft (only visible to you)
+      </label>
+      <div class="autosave-bar">
+        <span id="autosave-status" class="autosave-status"></span>
+        <button
+          type="button"
+          id="discard-autosave-btn"
+          class="discard-draft-btn"
+          hidden
+        >
+          Discard local changes
+        </button>
+      </div>
+    </div>
+
+    <button type="submit" id="submit-post-btn" class="submit-btn">
+      {% if post.is_draft %}Save &amp; Publish{% else %}Update Post{% endif %}
+    </button>
     <a href="/post/{{ post.id }}" class="cancel-btn">Cancel</a>
   </form>
   <div id="message"></div>
@@ -174,32 +199,121 @@
 
   const form = document.getElementById("editPostForm");
   const postId = form.dataset.postId;
+  const DRAFT_KEY = "blog_draft_edit_" + postId;
+  const titleInput = document.getElementById("title");
+  const tagsField = document.getElementById("tags");
+  const isDraftCheckbox = document.getElementById("is-draft");
+  const submitPostBtn = document.getElementById("submit-post-btn");
+  const autosaveStatus = document.getElementById("autosave-status");
+  const discardAutosaveBtn = document.getElementById("discard-autosave-btn");
+
+  const originalState = {
+    title: titleInput.value,
+    content: simplemde.value(),
+    tags: tagsField.value,
+    is_draft: isDraftCheckbox.checked,
+  };
+
+  function updateSubmitLabel() {
+    if (isDraftCheckbox.checked) {
+      submitPostBtn.textContent = originalState.is_draft
+        ? "Update Draft"
+        : "Move to Drafts";
+    } else {
+      submitPostBtn.textContent = originalState.is_draft
+        ? "Save & Publish"
+        : "Update Post";
+    }
+  }
+  updateSubmitLabel();
+  isDraftCheckbox.addEventListener("change", updateSubmitLabel);
+
+  function saveLocalDraft() {
+    const payload = {
+      title: titleInput.value,
+      content: simplemde.value(),
+      tags: tagsField.value,
+      is_draft: isDraftCheckbox.checked,
+      savedAt: Date.now(),
+    };
+    try {
+      localStorage.setItem(DRAFT_KEY, JSON.stringify(payload));
+      autosaveStatus.textContent =
+        "Autosaved locally at " + new Date(payload.savedAt).toLocaleTimeString();
+      discardAutosaveBtn.hidden = false;
+    } catch (err) {
+      // Ignore storage quota errors
+    }
+  }
+
+  let autosaveTimer = null;
+  function scheduleAutosave() {
+    clearTimeout(autosaveTimer);
+    autosaveTimer = setTimeout(saveLocalDraft, 600);
+  }
+
+  try {
+    const saved = JSON.parse(localStorage.getItem(DRAFT_KEY) || "null");
+    if (saved) {
+      if (typeof saved.title === "string") titleInput.value = saved.title;
+      if (typeof saved.content === "string") simplemde.value(saved.content);
+      if (typeof saved.tags === "string") tagsField.value = saved.tags;
+      if (typeof saved.is_draft === "boolean") isDraftCheckbox.checked = saved.is_draft;
+      updateSubmitLabel();
+      autosaveStatus.textContent = "Unsaved edits restored from your browser.";
+      discardAutosaveBtn.hidden = false;
+    }
+  } catch (err) {
+    localStorage.removeItem(DRAFT_KEY);
+  }
+
+  discardAutosaveBtn.addEventListener("click", () => {
+    localStorage.removeItem(DRAFT_KEY);
+    titleInput.value = originalState.title;
+    simplemde.value(originalState.content);
+    tagsField.value = originalState.tags;
+    isDraftCheckbox.checked = originalState.is_draft;
+    updateSubmitLabel();
+    autosaveStatus.textContent = "Local changes discarded.";
+    discardAutosaveBtn.hidden = true;
+  });
+
+  titleInput.addEventListener("input", scheduleAutosave);
+  tagsField.addEventListener("input", scheduleAutosave);
+  isDraftCheckbox.addEventListener("change", scheduleAutosave);
+  simplemde.codemirror.on("change", scheduleAutosave);
 
   form.addEventListener("submit", async function (e) {
     e.preventDefault();
 
-    const title = document.getElementById("title").value.trim();
+    const title = titleInput.value.trim();
     const content = simplemde.value().trim();
-    const tagsInput = document.getElementById("tags").value.trim();
+    const tagsInput = tagsField.value.trim();
+    const isDraft = isDraftCheckbox.checked;
     const coverImage = coverInput.files[0];
     const messageDiv = document.getElementById("message");
     const button = this.querySelector('button[type="submit"]');
 
     setMessage(messageDiv, "");
 
-    if (!title || !content) {
-      setMessage(messageDiv, "Both title and content are required.", "error");
+    if (!title || (!content && !isDraft)) {
+      setMessage(
+        messageDiv,
+        isDraft ? "Title is required." : "Both title and content are required.",
+        "error",
+      );
       return;
     }
 
     button.disabled = true;
-    button.textContent = "Updating...";
+    button.textContent = "Saving...";
 
     try {
       const formData = new FormData();
       formData.append("title", title);
       formData.append("content", content);
       formData.append("tags", tagsInput);
+      formData.append("is_draft", isDraft ? "true" : "false");
       if (coverImage) {
         formData.append("cover_image", coverImage);
       } else if (removeCoverCheckbox && removeCoverCheckbox.checked) {
@@ -214,23 +328,26 @@
       const data = await response.json();
 
       if (response.ok) {
+        localStorage.removeItem(DRAFT_KEY);
         setMessage(
           messageDiv,
-          "Post updated successfully! Redirecting...",
+          isDraft
+            ? "Draft updated! Redirecting..."
+            : "Post saved and published! Redirecting...",
           "success",
         );
         setTimeout(function () {
-          window.location.href = "/post/" + postId;
+          window.location.href = isDraft ? "/drafts" : "/post/" + postId;
         }, 800);
       } else {
         setMessage(messageDiv, data.error || "Failed to update post.", "error");
         button.disabled = false;
-        button.textContent = "Update Post";
+        updateSubmitLabel();
       }
     } catch (error) {
       setMessage(messageDiv, "An error occurred. Please try again.", "error");
       button.disabled = false;
-      button.textContent = "Update Post";
+      updateSubmitLabel();
     }
   });
 </script>

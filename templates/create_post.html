@@ -59,7 +59,24 @@
         lowercase.</small
       >
     </div>
-    <button type="submit" class="submit-btn">Create Post</button>
+    <div class="form-group draft-controls">
+      <label class="checkbox-label">
+        <input type="checkbox" id="is-draft" name="is_draft" />
+        Save as draft (only visible to you)
+      </label>
+      <div class="autosave-bar">
+        <span id="autosave-status" class="autosave-status"></span>
+        <button
+          type="button"
+          id="discard-autosave-btn"
+          class="discard-draft-btn"
+          hidden
+        >
+          Discard saved draft
+        </button>
+      </div>
+    </div>
+    <button type="submit" id="submit-post-btn" class="submit-btn">Publish Post</button>
   </form>
   <div id="message"></div>
 </div>
@@ -148,20 +165,96 @@
       }
     });
 
+  const DRAFT_KEY = "blog_draft_new";
+  const titleInput = document.getElementById("title");
+  const tagsField = document.getElementById("tags");
+  const isDraftCheckbox = document.getElementById("is-draft");
+  const submitPostBtn = document.getElementById("submit-post-btn");
+  const autosaveStatus = document.getElementById("autosave-status");
+  const discardAutosaveBtn = document.getElementById("discard-autosave-btn");
+
+  isDraftCheckbox.addEventListener("change", () => {
+    submitPostBtn.textContent = isDraftCheckbox.checked
+      ? "Save Draft"
+      : "Publish Post";
+  });
+
+  function saveLocalDraft() {
+    const payload = {
+      title: titleInput.value,
+      content: simplemde.value(),
+      tags: tagsField.value,
+      is_draft: isDraftCheckbox.checked,
+      savedAt: Date.now(),
+    };
+    if (!payload.title.trim() && !payload.content.trim() && !payload.tags.trim()) {
+      localStorage.removeItem(DRAFT_KEY);
+      autosaveStatus.textContent = "";
+      discardAutosaveBtn.hidden = true;
+      return;
+    }
+    try {
+      localStorage.setItem(DRAFT_KEY, JSON.stringify(payload));
+      autosaveStatus.textContent =
+        "Autosaved locally at " + new Date(payload.savedAt).toLocaleTimeString();
+      discardAutosaveBtn.hidden = false;
+    } catch (err) {
+      // Ignore storage quota errors
+    }
+  }
+
+  let autosaveTimer = null;
+  function scheduleAutosave() {
+    clearTimeout(autosaveTimer);
+    autosaveTimer = setTimeout(saveLocalDraft, 600);
+  }
+
+  try {
+    const saved = JSON.parse(localStorage.getItem(DRAFT_KEY) || "null");
+    if (saved && (saved.title || saved.content || saved.tags)) {
+      if (saved.title) titleInput.value = saved.title;
+      if (saved.content) simplemde.value(saved.content);
+      if (saved.tags) tagsField.value = saved.tags;
+      if (saved.is_draft) {
+        isDraftCheckbox.checked = true;
+        submitPostBtn.textContent = "Save Draft";
+      }
+      autosaveStatus.textContent = "Unsaved draft restored from your browser.";
+      discardAutosaveBtn.hidden = false;
+    }
+  } catch (err) {
+    localStorage.removeItem(DRAFT_KEY);
+  }
+
+  discardAutosaveBtn.addEventListener("click", () => {
+    localStorage.removeItem(DRAFT_KEY);
+    titleInput.value = "";
+    simplemde.value("");
+    tagsField.value = "";
+    isDraftCheckbox.checked = false;
+    submitPostBtn.textContent = "Publish Post";
+    autosaveStatus.textContent = "Saved draft discarded.";
+    discardAutosaveBtn.hidden = true;
+  });
+
+  titleInput.addEventListener("input", scheduleAutosave);
+  tagsField.addEventListener("input", scheduleAutosave);
+  isDraftCheckbox.addEventListener("change", scheduleAutosave);
+  simplemde.codemirror.on("change", scheduleAutosave);
+
   // Handle form submission with file upload support
   document
     .getElementById("createPostForm")
     .addEventListener("submit", async (e) => {
       e.preventDefault();
 
-      const title = document.getElementById("title").value.trim();
+      const title = titleInput.value.trim();
       const content = simplemde.value();
-      // const content = document.getElementById("content").value.trim();
-      const tagsInput = document.getElementById("tags").value.trim();
+      const tagsInput = tagsField.value.trim();
+      const isDraft = isDraftCheckbox.checked;
       const coverImage = document.getElementById("cover-image").files[0];
       const messageDiv = document.getElementById("message");
       const button = e.target.querySelector(".submit-btn");
-      //const button = this .querySelector('button[type="submit"]');
 
       // Clear previous messages
       setMessage(messageDiv, "");
@@ -171,12 +264,12 @@
         setMessage(messageDiv, "✗ Title is required.", "error", {
           style: "color: #f44336;",
         });
-        document.getElementById("title").focus();
+        titleInput.focus();
         return;
       }
 
-      // Validate content
-      if (!content) {
+      // Validate content (allow empty content when saving a draft)
+      if (!content && !isDraft) {
         setMessage(messageDiv, "✗ Content is required.", "error", {
           style: "color: #f44336;",
         });
@@ -186,13 +279,14 @@
 
       // Disable button during submission
       button.disabled = true;
-      button.textContent = "Creating post...";
+      button.textContent = isDraft ? "Saving draft..." : "Publishing post...";
 
       try {
         const formData = new FormData();
         formData.append("title", title);
         formData.append("content", content);
         formData.append("tags", tagsInput);
+        formData.append("is_draft", isDraft ? "true" : "false");
         if (coverImage) {
           formData.append("cover_image", coverImage);
         }
@@ -205,15 +299,20 @@
         const data = await response.json();
 
         if (response.ok) {
+          localStorage.removeItem(DRAFT_KEY);
           setMessage(
             messageDiv,
-            "✓ Post created successfully! Redirecting...",
+            isDraft
+              ? "✓ Draft saved! Redirecting..."
+              : "✓ Post published successfully! Redirecting...",
             "success",
             { style: "color: #4CAF50;" },
           );
           setTimeout(function () {
-            window.location.href = "/";
-          }, 1000);
+            window.location.href = isDraft
+              ? "/drafts"
+              : "/post/" + data.post.id;
+          }, 800);
         } else {
           setMessage(
             messageDiv,
@@ -222,7 +321,7 @@
             { style: "color: #f44336;" },
           );
           button.disabled = false;
-          button.textContent = "Create Post";
+          button.textContent = isDraft ? "Save Draft" : "Publish Post";
         }
       } catch (error) {
         console.error("Error creating post:", error);
@@ -233,7 +332,7 @@
           { style: "color: #f44336;" },
         );
         button.disabled = false;
-        button.textContent = "Create Post";
+        button.textContent = isDraft ? "Save Draft" : "Publish Post";
       }
     });
 </script>

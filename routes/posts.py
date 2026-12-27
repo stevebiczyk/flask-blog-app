@@ -14,12 +14,14 @@ def get_posts():
                     posts.title,
                     posts.content,
                     posts.cover_image,
+                    posts.is_draft,
                     posts.created_at,
                     posts.updated_at,
                     users.username,
                     users.id as user_id
                 FROM posts
                 JOIN users ON posts.user_id = users.id
+                WHERE posts.is_draft = FALSE
                 ORDER BY posts.created_at DESC
             ''')
             posts = cur.fetchall()
@@ -28,6 +30,39 @@ def get_posts():
     
     except Exception:
         current_app.logger.exception('Error fetching posts')
+        return jsonify({'error': 'An unexpected error occurred'}), 500
+
+
+@posts_bp.route('/drafts', methods=['GET'])
+def get_drafts():
+    """Get all unpublished drafts belonging to the current user."""
+    if 'user_id' not in session:
+        return jsonify({'error': 'You must be logged in to view drafts'}), 401
+
+    try:
+        with db_cursor() as cur:
+            cur.execute('''
+                SELECT
+                    posts.id,
+                    posts.title,
+                    posts.content,
+                    posts.cover_image,
+                    posts.is_draft,
+                    posts.created_at,
+                    posts.updated_at,
+                    users.username,
+                    users.id as user_id
+                FROM posts
+                JOIN users ON posts.user_id = users.id
+                WHERE posts.user_id = %s AND posts.is_draft = TRUE
+                ORDER BY posts.updated_at DESC
+            ''', (session['user_id'],))
+            posts = cur.fetchall()
+
+        return jsonify({'posts': posts, 'count': len(posts)}), 200
+
+    except Exception:
+        current_app.logger.exception('Error fetching drafts')
         return jsonify({'error': 'An unexpected error occurred'}), 500
     
     
@@ -40,6 +75,8 @@ def get_post(post_id):
                     posts.id,
                     posts.title,
                     posts.content,
+                    posts.cover_image,
+                    posts.is_draft,
                     posts.created_at,
                     posts.updated_at,
                     users.username,
@@ -50,7 +87,7 @@ def get_post(post_id):
             ''', (post_id,))
             post = cur.fetchone()
 
-        if post is None:
+        if post is None or (post['is_draft'] and session.get('user_id') != post['user_id']):
             return jsonify({'error': 'Post not found'}), 404
 
         return jsonify({'post': post})
@@ -79,16 +116,19 @@ def search_posts():
                     users.id as user_id
                 FROM posts
                 JOIN users ON posts.user_id = users.id
-                WHERE posts.title ILIKE %s
-                   OR posts.content ILIKE %s
-                   OR users.username ILIKE %s
-                   OR EXISTS (
-                       SELECT 1
-                       FROM post_tags
-                       JOIN tags ON post_tags.tag_id = tags.id
-                       WHERE post_tags.post_id = posts.id
-                         AND tags.name ILIKE %s
-                   )
+                WHERE posts.is_draft = FALSE
+                  AND (
+                      posts.title ILIKE %s
+                      OR posts.content ILIKE %s
+                      OR users.username ILIKE %s
+                      OR EXISTS (
+                          SELECT 1
+                          FROM post_tags
+                          JOIN tags ON post_tags.tag_id = tags.id
+                          WHERE post_tags.post_id = posts.id
+                            AND tags.name ILIKE %s
+                      )
+                  )
                 ORDER BY posts.created_at DESC
             ''', (search_query, search_query, search_query, search_query))
             posts = cur.fetchall()
@@ -106,11 +146,13 @@ def create_post():
         return jsonify({'error': 'You must be logged in to create a post'}), 401
     
     # Handle multipart form data (for file uploads) vs JSON
+    is_draft = False
     if request.content_type and 'multipart/form-data' in request.content_type:
         title = request.form.get('title', '').strip()
         content = request.form.get('content', '').strip()
         tags_input = request.form.get('tags', '')
         cover_image_file = request.files.get('cover_image')
+        is_draft = request.form.get('is_draft', '').lower() in ('true', '1', 'yes', 'on')
         
         # Parse tags from comma-separated string
         if tags_input:
@@ -126,6 +168,7 @@ def create_post():
         raw_title = data.get('title')
         raw_content = data.get('content', '')
         raw_tags = data.get('tags', [])
+        is_draft = bool(data.get('is_draft', False))
 
         if not isinstance(raw_title, str) or not isinstance(raw_content, str):
             return jsonify({'error': 'Title and content must be strings'}), 400
@@ -161,8 +204,8 @@ def create_post():
     try:
         with db_cursor(commit=True) as cur:
             cur.execute(
-                'INSERT INTO posts (user_id, title, content, cover_image) VALUES (%s, %s, %s, %s) RETURNING id, user_id, title, content, cover_image, created_at, updated_at',
-                (user_id, title, content, cover_image_path)
+                'INSERT INTO posts (user_id, title, content, cover_image, is_draft) VALUES (%s, %s, %s, %s, %s) RETURNING id, user_id, title, content, cover_image, is_draft, created_at, updated_at',
+                (user_id, title, content, cover_image_path, is_draft)
             )
             post = cur.fetchone()
             post_id = post['id']
@@ -185,13 +228,14 @@ def create_post():
                     cur.execute('INSERT INTO post_tags (post_id, tag_id) VALUES (%s, %s) ON CONFLICT DO NOTHING', (post_id, tag_id))
 
         return jsonify({
-            'message': 'Post created successfully',
+            'message': 'Draft saved successfully' if is_draft else 'Post created successfully',
             'post': {
                 'id': post['id'],
                 'user_id': post['user_id'],
                 'title': post['title'],
                 'content': post['content'],
                 'cover_image': post['cover_image'],
+                'is_draft': post['is_draft'],
                 'created_at': str(post['created_at']),
                 'updated_at': str(post['updated_at']),
                 'tags': tags
@@ -213,6 +257,7 @@ def update_post(post_id):
 
     cover_image_file = None
     remove_cover_image = False
+    is_draft = None
 
     if request.content_type and 'multipart/form-data' in request.content_type:
         title = request.form.get('title', '').strip()
@@ -222,6 +267,8 @@ def update_post(post_id):
             tags = [tag.strip() for tag in tags_input.split(',') if tag.strip()]
         else:
             tags = None
+        if 'is_draft' in request.form:
+            is_draft = request.form.get('is_draft', '').lower() in ('true', '1', 'yes', 'on')
         cover_image_file = request.files.get('cover_image')
         remove_cover_image = request.form.get('remove_cover_image', '').lower() in ('true', '1', 'yes', 'on')
     else:
@@ -233,27 +280,35 @@ def update_post(post_id):
         raw_content = data.get('content', '')
         tags = data.get('tags')  # Only update tags if explicitly provided
         remove_cover_image = bool(data.get('remove_cover_image', False))
+        if 'is_draft' in data:
+            is_draft = bool(data['is_draft'])
 
-        if not isinstance(raw_title, str) or not raw_title.strip():
-            return jsonify({'error': 'Title is required'}), 400
-        if not isinstance(raw_content, str):
+        if raw_title is not None:
+            if not isinstance(raw_title, str) or not raw_title.strip():
+                return jsonify({'error': 'Title is required'}), 400
+            title = raw_title.strip()
+        else:
+            title = None
+        if raw_content is not None and not isinstance(raw_content, str):
             return jsonify({'error': 'Content must be a string'}), 400
         if tags is not None and (not isinstance(tags, list) or not all(isinstance(t, str) for t in tags)):
             return jsonify({'error': 'Tags must be a list of strings'}), 400
 
-        title = raw_title.strip()
-        content = raw_content.strip()
+        content = raw_content.strip() if isinstance(raw_content, str) else None
 
-    if not title:
+    # Allow quick draft publish/unpublish JSON calls without resending title/content
+    if title is None and is_draft is None:
         return jsonify({'error': 'Title is required'}), 400
-    if len(title) > 200:
+    if title is not None and not title:
+        return jsonify({'error': 'Title is required'}), 400
+    if title is not None and len(title) > 200:
         return jsonify({'error': 'Title must be 200 characters or fewer'}), 400
 
     saved_new_image = None
     cover_to_delete = None
     try:
         with db_cursor(commit=True) as cur:
-            cur.execute('SELECT user_id, cover_image FROM posts WHERE id = %s', (post_id,))
+            cur.execute('SELECT user_id, title, content, cover_image, is_draft FROM posts WHERE id = %s', (post_id,))
             post = cur.fetchone()
 
             user_id = session['user_id']
@@ -263,6 +318,10 @@ def update_post(post_id):
 
             if post['user_id'] != user_id:
                 return jsonify({'error': 'You can only edit your own posts'}), 403
+
+            final_title = title if title is not None else post['title']
+            final_content = content if content is not None else post['content']
+            final_is_draft = is_draft if is_draft is not None else post['is_draft']
 
             old_cover_image = post['cover_image']
             new_cover_image = old_cover_image
@@ -286,11 +345,11 @@ def update_post(post_id):
             cur.execute(
                 '''
                 UPDATE posts
-                SET title = %s, content = %s, cover_image = %s, updated_at = NOW()
+                SET title = %s, content = %s, cover_image = %s, is_draft = %s, updated_at = NOW()
                 WHERE id = %s
-                RETURNING id, user_id, title, content, cover_image, created_at, updated_at
+                RETURNING id, user_id, title, content, cover_image, is_draft, created_at, updated_at
                 ''',
-                (title, content, new_cover_image, post_id)
+                (final_title, final_content, new_cover_image, final_is_draft, post_id)
             )
             updated_post = cur.fetchone()
 
@@ -340,6 +399,7 @@ def update_post(post_id):
                 'title': updated_post['title'],
                 'content': updated_post['content'],
                 'cover_image': updated_post['cover_image'],
+                'is_draft': updated_post['is_draft'],
                 'created_at': str(updated_post['created_at']),
                 'updated_at': str(updated_post['updated_at']),
                 'tags': tags

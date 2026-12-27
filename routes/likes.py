@@ -13,8 +13,9 @@ def like_post(post_id):
 
     try:
         with db_cursor(commit=True) as cur:
-            cur.execute('SELECT id FROM posts WHERE id = %s', (post_id,))
-            if not cur.fetchone():
+            cur.execute('SELECT user_id, is_draft FROM posts WHERE id = %s', (post_id,))
+            post = cur.fetchone()
+            if not post or (post['is_draft'] and post['user_id'] != user_id):
                 return jsonify({'error': 'Post not found'}), 404
 
             cur.execute('SELECT 1 FROM likes WHERE user_id = %s AND post_id = %s', (user_id, post_id))
@@ -41,6 +42,11 @@ def get_post_likes(post_id):
     """Get all users who liked a post."""
     try:
         with db_cursor() as cur:
+            cur.execute('SELECT user_id, is_draft FROM posts WHERE id = %s', (post_id,))
+            post = cur.fetchone()
+            if not post or (post['is_draft'] and session.get('user_id') != post['user_id']):
+                return jsonify({'error': 'Post not found'}), 404
+
             cur.execute('''
                 SELECT users.id, users.username, likes.created_at
                 FROM likes
@@ -76,10 +82,10 @@ def get_user_liked_posts(user_id):
                 JOIN users ON posts.user_id = users.id
                 LEFT JOIN comments ON posts.id = comments.post_id
                 LEFT JOIN likes as post_likes ON posts.id = post_likes.post_id
-                WHERE likes.user_id = %s
+                WHERE likes.user_id = %s AND (posts.is_draft = FALSE OR posts.user_id = %s)
                 GROUP BY posts.id, posts.title, posts.content, posts.created_at, users.username, users.id
                 ORDER BY likes.created_at DESC
-            ''', (user_id,))
+            ''', (user_id, user_id))
             posts = cur.fetchall()
 
         return jsonify({

@@ -18,8 +18,9 @@ def create_comment(post_id):
 
     try:
         with db_cursor(commit=True) as cur:
-            cur.execute('SELECT id FROM posts WHERE id = %s', (post_id,))
-            if not cur.fetchone():
+            cur.execute('SELECT user_id, is_draft FROM posts WHERE id = %s', (post_id,))
+            post = cur.fetchone()
+            if not post or (post['is_draft'] and post['user_id'] != user_id):
                 return jsonify({'error': 'Post not found'}), 404
 
             cur.execute(
@@ -49,8 +50,9 @@ def create_comment(post_id):
 def get_comments(post_id):
     try:
         with db_cursor() as cur:
-            cur.execute('SELECT id FROM posts WHERE id = %s', (post_id,))
-            if not cur.fetchone():
+            cur.execute('SELECT user_id, is_draft FROM posts WHERE id = %s', (post_id,))
+            post = cur.fetchone()
+            if not post or (post['is_draft'] and session.get('user_id') != post['user_id']):
                 return jsonify({'error': 'Post not found'}), 404
 
             cur.execute(

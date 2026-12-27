@@ -19,6 +19,7 @@ Blog{% endblock %} {% block content %}
       <div class="profile-header-top">
         <h2>{{ user.username }}</h2>
         {% if current_user and current_user.id == user.id %}
+        <a href="/drafts" class="profile-edit-link">My Drafts</a>
         <a href="/settings" class="profile-edit-link">Edit Profile</a>
         {% endif %}
       </div>

@@ -14,9 +14,10 @@ def get_tags():
                     SELECT
                         tags.id,
                         tags.name,
-                        COUNT(post_tags.post_id) AS post_count
+                        COUNT(posts.id) AS post_count
                     FROM tags
-                    LEFT JOIN post_tags ON tags.id = post_tags.tag_id
+                    JOIN post_tags ON tags.id = post_tags.tag_id
+                    JOIN posts ON post_tags.post_id = posts.id AND posts.is_draft = FALSE
                     WHERE tags.name ILIKE %s
                     GROUP BY tags.id, tags.name
                     ORDER BY (tags.name ILIKE %s) DESC, post_count DESC, tags.name ASC
@@ -27,9 +28,10 @@ def get_tags():
                     SELECT
                         tags.id,
                         tags.name,
-                        COUNT(post_tags.post_id) AS post_count
+                        COUNT(posts.id) AS post_count
                     FROM tags
-                    LEFT JOIN post_tags ON tags.id = post_tags.tag_id
+                    JOIN post_tags ON tags.id = post_tags.tag_id
+                    JOIN posts ON post_tags.post_id = posts.id AND posts.is_draft = FALSE
                     GROUP BY tags.id, tags.name
                     ORDER BY post_count DESC, tags.name ASC
                 ''')
@@ -64,7 +66,7 @@ def get_posts_by_tag(tag_id):
                 FROM posts
                 JOIN post_tags ON posts.id = post_tags.post_id
                 JOIN users ON posts.user_id = users.id
-                WHERE post_tags.tag_id = %s
+                WHERE post_tags.tag_id = %s AND posts.is_draft = FALSE
                 ORDER BY posts.created_at DESC
             ''', (tag_id,))
             posts = cur.fetchall()

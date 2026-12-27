@@ -6,6 +6,7 @@ from routes.posts import posts_bp
 from routes.comments import comments_bp
 from routes.tags import tags_bp
 from routes.likes import likes_bp
+from datetime import datetime, timezone
 import logging
 import math
 import os
@@ -37,15 +38,16 @@ csrf = CSRFProtect(app)
 
 @app.context_processor
 def inject_current_user():
-    """Expose logged-in user info from the session to all templates."""
+    """Expose logged-in user info and current year to all templates."""
+    context = {'current_year': datetime.now(timezone.utc).year}
     if 'user_id' in session and 'username' in session:
-        return {
-            'current_user': {
-                'id': session['user_id'],
-                'username': session['username'],
-            }
+        context['current_user'] = {
+            'id': session['user_id'],
+            'username': session['username'],
         }
-    return {'current_user': None}
+    else:
+        context['current_user'] = None
+    return context
 
 # Register blueprints
 app.register_blueprint(users_bp, url_prefix='/api')
@@ -198,7 +200,7 @@ def home():
     page, sort, order_by = get_pagination_and_sort()
     try:
         with db_cursor() as cur:
-            cur.execute('SELECT COUNT(*) AS count FROM posts')
+            cur.execute('SELECT COUNT(*) AS count FROM posts WHERE is_draft = FALSE')
             total_count = cur.fetchone()['count']
             pagination = build_pagination(total_count, page)
 
@@ -219,6 +221,7 @@ def home():
                 JOIN users ON posts.user_id = users.id
                 LEFT JOIN likes ON posts.id = likes.post_id
                 LEFT JOIN comments ON posts.id = comments.post_id
+                WHERE posts.is_draft = FALSE
                 GROUP BY posts.id, posts.title, posts.content, posts.cover_image, posts.created_at, posts.updated_at, users.username, users.id, users.profile_image
                 ORDER BY {order_by}
                 LIMIT %s OFFSET %s
@@ -255,6 +258,7 @@ def post_detail(post_id):
                     posts.title,
                     posts.content,
                     posts.cover_image,
+                    posts.is_draft,
                     posts.created_at,
                     posts.updated_at,
                     users.username,
@@ -265,11 +269,15 @@ def post_detail(post_id):
                 JOIN users ON posts.user_id = users.id
                 LEFT JOIN likes ON posts.id = likes.post_id
                 WHERE posts.id = %s
-                GROUP BY posts.id, posts.title, posts.content, posts.cover_image, posts.created_at, posts.updated_at, users.username, users.id, users.profile_image
+                GROUP BY posts.id, posts.title, posts.content, posts.cover_image, posts.is_draft, posts.created_at, posts.updated_at, users.username, users.id, users.profile_image
             ''', (post_id,))
 
             post = cur.fetchone()
             if not post:
+                return render_template('error.html', code=404, title='Post Not Found', message='The requested post does not exist.'), 404
+
+            # Hide drafts from everyone except their author
+            if post['is_draft'] and session.get('user_id') != post['user_id']:
                 return render_template('error.html', code=404, title='Post Not Found', message='The requested post does not exist.'), 404
 
             post['liked_by_user'] = False
@@ -318,11 +326,11 @@ def all_tags_page():
                 SELECT 
                     tags.id,
                     tags.name,
-                    COUNT(post_tags.post_id) as post_count
+                    COUNT(posts.id) as post_count
                 FROM tags
-                LEFT JOIN post_tags ON tags.id = post_tags.tag_id
+                JOIN post_tags ON tags.id = post_tags.tag_id
+                JOIN posts ON post_tags.post_id = posts.id AND posts.is_draft = FALSE
                 GROUP BY tags.id, tags.name
-                HAVING COUNT(post_tags.post_id) > 0
                 ORDER BY post_count DESC, tags.name ASC
             ''')
             tags = cur.fetchall()
@@ -344,7 +352,12 @@ def tag_page(tag_id):
             if not tag:
                 return render_template('error.html', code=404, title='Tag Not Found', message='The requested tag does not exist.'), 404
 
-            cur.execute('SELECT COUNT(*) AS count FROM post_tags WHERE tag_id = %s', (tag_id,))
+            cur.execute('''
+                SELECT COUNT(*) AS count
+                FROM post_tags
+                JOIN posts ON post_tags.post_id = posts.id
+                WHERE post_tags.tag_id = %s AND posts.is_draft = FALSE
+            ''', (tag_id,))
             total_count = cur.fetchone()['count']
             pagination = build_pagination(total_count, page)
 
@@ -363,7 +376,7 @@ def tag_page(tag_id):
                 JOIN users ON posts.user_id = users.id
                 LEFT JOIN likes ON posts.id = likes.post_id
                 LEFT JOIN comments ON posts.id = comments.post_id
-                WHERE post_tags.tag_id = %s
+                WHERE post_tags.tag_id = %s AND posts.is_draft = FALSE
                 GROUP BY posts.id, posts.title, posts.content, posts.created_at, users.username, users.id
                 ORDER BY {order_by}
                 LIMIT %s OFFSET %s
@@ -400,10 +413,10 @@ def liked_posts_page():
                 JOIN users ON posts.user_id = users.id
                 LEFT JOIN comments ON posts.id = comments.post_id
                 LEFT JOIN likes as post_likes ON posts.id = post_likes.post_id
-                WHERE likes.user_id = %s
+                WHERE likes.user_id = %s AND (posts.is_draft = FALSE OR posts.user_id = %s)
                 GROUP BY posts.id, posts.title, posts.content, posts.created_at, users.username, users.id
                 ORDER BY posts.created_at DESC
-            ''', (session['user_id'],))
+            ''', (session['user_id'], session['user_id']))
             posts = cur.fetchall()
 
             attach_tags_to_posts(cur, posts)
@@ -428,6 +441,35 @@ def create_post_page():
         return redirect('/login')
     return render_template('create_post.html')
 
+@app.route('/drafts')
+def drafts_page():
+    """Display the logged-in user's unpublished drafts."""
+    if 'user_id' not in session:
+        return redirect('/login')
+
+    try:
+        with db_cursor() as cur:
+            cur.execute('''
+                SELECT
+                    posts.id,
+                    posts.title,
+                    posts.content,
+                    posts.cover_image,
+                    posts.created_at,
+                    posts.updated_at
+                FROM posts
+                WHERE posts.user_id = %s AND posts.is_draft = TRUE
+                ORDER BY posts.updated_at DESC
+            ''', (session['user_id'],))
+            posts = cur.fetchall()
+            attach_tags_to_posts(cur, posts)
+
+        return render_template('drafts.html', posts=posts)
+
+    except Exception:
+        app.logger.exception('Error loading drafts page')
+        return render_template('error.html', code=500, title='Server Error', message='Unable to load drafts right now.'), 500
+
 @app.route('/edit-post/<int:post_id>')
 def edit_post_page(post_id):
     if 'user_id' not in session:
@@ -436,7 +478,7 @@ def edit_post_page(post_id):
     try:
         with db_cursor() as cur:
             cur.execute('''
-                SELECT id, user_id, title, content, cover_image
+                SELECT id, user_id, title, content, cover_image, is_draft
                 FROM posts
                 WHERE id = %s
             ''', (post_id,))
@@ -479,7 +521,7 @@ def user_profile(username):
             if not user:
                 return render_template('error.html', code=404, title='User Not Found', message='The requested user profile does not exist.'), 404
 
-            cur.execute('SELECT COUNT(*) AS count FROM posts WHERE user_id = %s', (user['id'],))
+            cur.execute('SELECT COUNT(*) AS count FROM posts WHERE user_id = %s AND is_draft = FALSE', (user['id'],))
             total_count = cur.fetchone()['count']
             pagination = build_pagination(total_count, page)
 
@@ -496,7 +538,7 @@ def user_profile(username):
                 FROM posts
                 LEFT JOIN likes ON posts.id = likes.post_id
                 LEFT JOIN comments ON posts.id = comments.post_id
-                WHERE posts.user_id = %s
+                WHERE posts.user_id = %s AND posts.is_draft = FALSE
                 GROUP BY posts.id, posts.title, posts.content, posts.cover_image, posts.created_at, posts.updated_at
                 ORDER BY {order_by}
                 LIMIT %s OFFSET %s
@@ -519,15 +561,18 @@ def search_page():
     try:
         search_query = f"%{query}%"
         where_clause = '''
-            posts.title ILIKE %s
-            OR posts.content ILIKE %s
-            OR users.username ILIKE %s
-            OR EXISTS (
-                SELECT 1
-                FROM post_tags
-                JOIN tags ON post_tags.tag_id = tags.id
-                WHERE post_tags.post_id = posts.id
-                  AND tags.name ILIKE %s
+            posts.is_draft = FALSE
+            AND (
+                posts.title ILIKE %s
+                OR posts.content ILIKE %s
+                OR users.username ILIKE %s
+                OR EXISTS (
+                    SELECT 1
+                    FROM post_tags
+                    JOIN tags ON post_tags.tag_id = tags.id
+                    WHERE post_tags.post_id = posts.id
+                      AND tags.name ILIKE %s
+                )
             )
         '''
         search_params = (search_query, search_query, search_query, search_query)
