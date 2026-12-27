@@ -1,0 +1,162 @@
+<script>
+  (function () {
+    const input = document.getElementById("tags");
+    const list = document.getElementById("tag-suggestions");
+    if (!input || !list) return;
+
+    let debounceTimer = null;
+    let activeIndex = -1;
+    let currentSuggestions = [];
+    let abortController = null;
+
+    function getTokens() {
+      return input.value.split(",").map((t) => t.trim());
+    }
+
+    function getCurrentToken() {
+      const parts = input.value.split(",");
+      return parts[parts.length - 1].trim().toLowerCase();
+    }
+
+    function getSelectedTags() {
+      const parts = getTokens();
+      parts.pop();
+      return new Set(parts.map((t) => t.toLowerCase()).filter(Boolean));
+    }
+
+    function hideSuggestions() {
+      list.hidden = true;
+      list.replaceChildren();
+      currentSuggestions = [];
+      activeIndex = -1;
+      input.setAttribute("aria-expanded", "false");
+    }
+
+    function updateHighlight() {
+      const items = list.querySelectorAll(".tag-suggestion-item");
+      items.forEach((item, idx) => {
+        item.classList.toggle("active", idx === activeIndex);
+        item.setAttribute("aria-selected", String(idx === activeIndex));
+      });
+    }
+
+    function selectTag(tagName) {
+      const parts = input.value.split(",");
+      parts.pop();
+      const prefix = parts
+        .map((t) => t.trim())
+        .filter(Boolean);
+
+      if (!prefix.map((t) => t.toLowerCase()).includes(tagName.toLowerCase())) {
+        prefix.push(tagName.toLowerCase());
+      }
+
+      input.value = prefix.join(", ") + ", ";
+      hideSuggestions();
+      input.focus();
+    }
+
+    function renderSuggestions(tags) {
+      const selected = getSelectedTags();
+      const filtered = tags.filter((t) => !selected.has(t.name.toLowerCase()));
+
+      if (!filtered.length) {
+        hideSuggestions();
+        return;
+      }
+
+      currentSuggestions = filtered;
+      activeIndex = -1;
+      list.replaceChildren();
+
+      filtered.forEach((tag, idx) => {
+        const item = document.createElement("button");
+        item.type = "button";
+        item.className = "tag-suggestion-item";
+        item.setAttribute("role", "option");
+        item.setAttribute("aria-selected", "false");
+
+        const nameSpan = document.createElement("span");
+        nameSpan.className = "tag-suggestion-name";
+        nameSpan.textContent = "#" + tag.name;
+
+        const countSpan = document.createElement("span");
+        countSpan.className = "tag-suggestion-count";
+        countSpan.textContent =
+          tag.post_count + (tag.post_count === 1 ? " post" : " posts");
+
+        item.appendChild(nameSpan);
+        item.appendChild(countSpan);
+
+        item.addEventListener("mousedown", (e) => {
+          // Prevent input blur before click registers
+          e.preventDefault();
+          selectTag(tag.name);
+        });
+        item.addEventListener("mouseenter", () => {
+          activeIndex = idx;
+          updateHighlight();
+        });
+
+        list.appendChild(item);
+      });
+
+      list.hidden = false;
+      input.setAttribute("aria-expanded", "true");
+    }
+
+    async function fetchSuggestions() {
+      const token = getCurrentToken();
+      if (abortController) {
+        abortController.abort();
+      }
+      abortController = new AbortController();
+
+      const url = token
+        ? `/api/tags?q=${encodeURIComponent(token)}`
+        : "/api/tags";
+
+      try {
+        const response = await fetch(url, { signal: abortController.signal });
+        if (!response.ok) return;
+        const data = await response.json();
+        renderSuggestions((data.tags || []).slice(0, 10));
+      } catch (err) {
+        if (err.name !== "AbortError") {
+          hideSuggestions();
+        }
+      }
+    }
+
+    function scheduleFetch() {
+      clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(fetchSuggestions, 150);
+    }
+
+    input.addEventListener("focus", scheduleFetch);
+    input.addEventListener("input", scheduleFetch);
+    input.addEventListener("blur", () => {
+      setTimeout(hideSuggestions, 150);
+    });
+
+    input.addEventListener("keydown", (e) => {
+      if (list.hidden || !currentSuggestions.length) return;
+
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        activeIndex = (activeIndex + 1) % currentSuggestions.length;
+        updateHighlight();
+      } else if (e.key === "ArrowUp") {
+        e.preventDefault();
+        activeIndex =
+          activeIndex <= 0 ? currentSuggestions.length - 1 : activeIndex - 1;
+        updateHighlight();
+      } else if ((e.key === "Enter" || e.key === "Tab") && activeIndex >= 0) {
+        e.preventDefault();
+        selectTag(currentSuggestions[activeIndex].name);
+      } else if (e.key === "Escape") {
+        hideSuggestions();
+      }
+    });
+  })();
+</script>

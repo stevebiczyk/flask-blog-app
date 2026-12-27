@@ -34,13 +34,26 @@
     </div>
     <div class="form-group">
       <label for="tags">Tags (comma-separated):</label>
-      <input
-        type="text"
-        id="tags"
-        name="tags"
-        placeholder="e.g. python, tutorial, beginner"
-        maxlength="200"
-      />
+      <div class="tag-autocomplete-wrapper">
+        <input
+          type="text"
+          id="tags"
+          name="tags"
+          placeholder="e.g. python, tutorial, beginner"
+          maxlength="200"
+          autocomplete="off"
+          role="combobox"
+          aria-autocomplete="list"
+          aria-expanded="false"
+          aria-controls="tag-suggestions"
+        />
+        <div
+          id="tag-suggestions"
+          class="tag-suggestions"
+          role="listbox"
+          hidden
+        ></div>
+      </div>
       <small class="form-help"
         >Enter tags separated by commas. Tags will be converted to
         lowercase.</small
@@ -224,4 +237,5 @@
       }
     });
 </script>
+{% include "_tag_autocomplete.html" %}
 {% endblock %}

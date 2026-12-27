@@ -79,9 +79,18 @@ def search_posts():
                     users.id as user_id
                 FROM posts
                 JOIN users ON posts.user_id = users.id
-                WHERE posts.title ILIKE %s OR posts.content ILIKE %s
+                WHERE posts.title ILIKE %s
+                   OR posts.content ILIKE %s
+                   OR users.username ILIKE %s
+                   OR EXISTS (
+                       SELECT 1
+                       FROM post_tags
+                       JOIN tags ON post_tags.tag_id = tags.id
+                       WHERE post_tags.post_id = posts.id
+                         AND tags.name ILIKE %s
+                   )
                 ORDER BY posts.created_at DESC
-            ''', (search_query, search_query))
+            ''', (search_query, search_query, search_query, search_query))
             posts = cur.fetchall()
 
         return jsonify({'posts': posts, 'count': len(posts), 'query': query})

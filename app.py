@@ -508,12 +508,27 @@ def search_page():
 
     try:
         search_query = f"%{query}%"
+        where_clause = '''
+            posts.title ILIKE %s
+            OR posts.content ILIKE %s
+            OR users.username ILIKE %s
+            OR EXISTS (
+                SELECT 1
+                FROM post_tags
+                JOIN tags ON post_tags.tag_id = tags.id
+                WHERE post_tags.post_id = posts.id
+                  AND tags.name ILIKE %s
+            )
+        '''
+        search_params = (search_query, search_query, search_query, search_query)
+
         with db_cursor() as cur:
-            cur.execute('''
+            cur.execute(f'''
                 SELECT COUNT(*) AS count
                 FROM posts
-                WHERE posts.title ILIKE %s OR posts.content ILIKE %s
-            ''', (search_query, search_query))
+                JOIN users ON posts.user_id = users.id
+                WHERE {where_clause}
+            ''', search_params)
             total_count = cur.fetchone()['count']
             pagination = build_pagination(total_count, page)
 
@@ -531,12 +546,14 @@ def search_page():
                 JOIN users ON posts.user_id = users.id
                 LEFT JOIN likes ON posts.id = likes.post_id
                 LEFT JOIN comments ON posts.id = comments.post_id
-                WHERE posts.title ILIKE %s OR posts.content ILIKE %s
+                WHERE {where_clause}
                 GROUP BY posts.id, posts.title, posts.content, posts.created_at, users.username, users.id
                 ORDER BY {order_by}
                 LIMIT %s OFFSET %s
-            ''', (search_query, search_query, pagination['limit'], pagination['offset']))
+            ''', (*search_params, pagination['limit'], pagination['offset']))
             posts = cur.fetchall()
+
+            attach_tags_to_posts(cur, posts)
 
         return render_template('search.html', posts=posts, query=query, pagination=pagination, sort=sort)
 

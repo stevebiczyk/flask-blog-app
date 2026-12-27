@@ -1,23 +1,38 @@
-from flask import Blueprint, jsonify, current_app
+from flask import Blueprint, jsonify, request, current_app
 from db.connection import db_cursor
 
 tags_bp = Blueprint('tags', __name__)
 
 @tags_bp.route('/tags', methods=['GET'])
 def get_tags():
-    """Get all tags with post counts"""
+    """Get all tags with post counts, optionally filtered by ?q= for autocomplete."""
+    query = request.args.get('q', '').strip().lower()
     try:
         with db_cursor() as cur:
-            cur.execute('''
-                SELECT
-                    tags.id,
-                    tags.name,
-                    COUNT(post_tags.post_id) AS post_count
-                FROM tags
-                LEFT JOIN post_tags ON tags.id = post_tags.tag_id
-                GROUP BY tags.id, tags.name
-                ORDER BY post_count DESC, tags.name ASC
-            ''')
+            if query:
+                cur.execute('''
+                    SELECT
+                        tags.id,
+                        tags.name,
+                        COUNT(post_tags.post_id) AS post_count
+                    FROM tags
+                    LEFT JOIN post_tags ON tags.id = post_tags.tag_id
+                    WHERE tags.name ILIKE %s
+                    GROUP BY tags.id, tags.name
+                    ORDER BY (tags.name ILIKE %s) DESC, post_count DESC, tags.name ASC
+                    LIMIT 20
+                ''', (f'%{query}%', f'{query}%'))
+            else:
+                cur.execute('''
+                    SELECT
+                        tags.id,
+                        tags.name,
+                        COUNT(post_tags.post_id) AS post_count
+                    FROM tags
+                    LEFT JOIN post_tags ON tags.id = post_tags.tag_id
+                    GROUP BY tags.id, tags.name
+                    ORDER BY post_count DESC, tags.name ASC
+                ''')
             tags = cur.fetchall()
 
         return jsonify({'tags': tags, 'count': len(tags)}), 200
