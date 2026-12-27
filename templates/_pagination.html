@@ -1,0 +1,42 @@
+{% macro sort_bar(current_sort, endpoint, base_params={}) %}
+<div class="sort-bar" role="navigation" aria-label="Sort posts">
+  <span class="sort-label">Sort by:</span>
+  {% for value, label in [('newest', 'Newest'), ('popular', 'Most Liked'), ('discussed', 'Most Discussed')] %}
+  <a
+    href="{{ url_for(endpoint, sort=value, page=1, **base_params) }}"
+    class="sort-link {% if current_sort == value %}active{% endif %}"
+    >{{ label }}</a
+  >
+  {% endfor %}
+</div>
+{% endmacro %}
+
+{% macro pagination_nav(pagination, sort, endpoint, base_params={}) %}
+{% if pagination and pagination.total_pages > 1 %}
+<nav class="pagination" aria-label="Pagination">
+  {% if pagination.has_prev %}
+  <a
+    href="{{ url_for(endpoint, sort=sort, page=pagination.page - 1, **base_params) }}"
+    class="pagination-link"
+    >&larr; Previous</a
+  >
+  {% else %}
+  <span class="pagination-link disabled" aria-disabled="true">&larr; Previous</span>
+  {% endif %}
+
+  <span class="pagination-info">
+    Page {{ pagination.page }} of {{ pagination.total_pages }}
+  </span>
+
+  {% if pagination.has_next %}
+  <a
+    href="{{ url_for(endpoint, sort=sort, page=pagination.page + 1, **base_params) }}"
+    class="pagination-link"
+    >Next &rarr;</a
+  >
+  {% else %}
+  <span class="pagination-link disabled" aria-disabled="true">Next &rarr;</span>
+  {% endif %}
+</nav>
+{% endif %}
+{% endmacro %}

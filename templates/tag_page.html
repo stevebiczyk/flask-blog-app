@@ -1,4 +1,6 @@
-{% extends 'base.html' %} {% block title %} {{ tag.name }} - Posts Tagged with
+{% extends 'base.html' %}
+{% from '_pagination.html' import sort_bar, pagination_nav %}
+{% block title %} {{ tag.name }} - Posts Tagged with
 "{{ tag.name }}" {% endblock title %} {% block content %}
 <div class="tag-page-container">
   <div class="tag-header">
@@ -7,13 +9,15 @@
     </div>
     <div class="tag-info">
       <h2>{{ tag.name }}</h2>
+      {% set total = pagination.total_count if pagination else posts|length %}
       <p class="tag-stats">
-        <strong>{{ posts|length }}</strong> post{{ 's' if posts|length != 1 else '' }}
+        <strong>{{ total }}</strong> post{{ 's' if total != 1 else '' }}
       </p>
     </div>
   </div>
   <div class="tag-posts">
     {% if posts %}
+    {{ sort_bar(sort|default('newest'), 'tag_page', {'tag_id': tag.id}) }}
     <div class="posts-list">
       {% for post in posts %}
       <article class="tag-post">
@@ -26,6 +30,7 @@
             ></span
           >
           <span class="date">{{ post.created_at.strftime('%B %d, %Y') }}</span>
+          <span class="likes">❤️ {{ post.like_count }}</span>
           <span class="comments"
             >{{ post.comment_count }} comment{{ 's' if post.comment_count != 1
             else '' }}</span
@@ -47,6 +52,7 @@
       </article>
       {% endfor %}
     </div>
+    {{ pagination_nav(pagination, sort|default('newest'), 'tag_page', {'tag_id': tag.id}) }}
     {% else %}
     <p class="no-posts">No posts with this tag yet.</p>
     {% endif %}

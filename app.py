@@ -1,12 +1,13 @@
 from flask import Flask, jsonify, render_template, session, redirect, request
 from flask_wtf.csrf import CSRFProtect, CSRFError
-from db.connection import get_db_connection
+from db.connection import db_cursor
 from routes.users import users_bp
 from routes.posts import posts_bp
 from routes.comments import comments_bp
 from routes.tags import tags_bp
 from routes.likes import likes_bp
 import logging
+import math
 import os
 from dotenv import load_dotenv
 import markdown as md
@@ -131,132 +132,167 @@ def handle_server_error(e):
         message='Something went wrong on our end. Please try again later.',
     ), 500
 
+POSTS_PER_PAGE = 10
+SORT_OPTIONS = {
+    'newest': 'posts.created_at DESC',
+    'popular': 'like_count DESC, posts.created_at DESC',
+    'discussed': 'comment_count DESC, posts.created_at DESC',
+}
+
+def get_pagination_and_sort():
+    """Parse and validate ?page= and ?sort= query parameters."""
+    raw_page = request.args.get('page', '1')
+    try:
+        page = max(1, int(raw_page))
+    except ValueError:
+        page = 1
+    sort = request.args.get('sort', 'newest').strip().lower()
+    if sort not in SORT_OPTIONS:
+        sort = 'newest'
+    return page, sort, SORT_OPTIONS[sort]
+
+def build_pagination(total_count, page, per_page=POSTS_PER_PAGE):
+    """Build pagination metadata and clamp page to valid bounds."""
+    total_pages = max(1, math.ceil(total_count / per_page))
+    page = min(page, total_pages)
+    return {
+        'page': page,
+        'per_page': per_page,
+        'total_count': total_count,
+        'total_pages': total_pages,
+        'has_prev': page > 1,
+        'has_next': page < total_pages,
+        'offset': (page - 1) * per_page,
+        'limit': per_page,
+    }
+
+def attach_tags_to_posts(cur, posts):
+    """Fetch and attach tags for a list of posts in a single batched query."""
+    if not posts:
+        return
+    post_ids = [post['id'] for post in posts]
+    cur.execute('''
+        SELECT post_tags.post_id, tags.id, tags.name
+        FROM post_tags
+        JOIN tags ON post_tags.tag_id = tags.id
+        WHERE post_tags.post_id = ANY(%s)
+        ORDER BY tags.name ASC
+    ''', (post_ids,))
+    tags_by_post = {post_id: [] for post_id in post_ids}
+    for row in cur.fetchall():
+        tags_by_post[row['post_id']].append({'id': row['id'], 'name': row['name']})
+    for post in posts:
+        post['tags'] = tags_by_post[post['id']]
+
 @app.route('/')
 def home():
+    page, sort, order_by = get_pagination_and_sort()
     try:
-        conn = get_db_connection()
-        cur = conn.cursor()
-        
-        # Get all posts with user information, like counts, and comment counts
-        cur.execute('''
-            SELECT 
-                posts.id,
-                posts.title,
-                posts.content,
-                posts.cover_image,
-                posts.created_at,
-                users.username,
-                users.id as user_id,
-                users.profile_image,
-                COUNT(DISTINCT likes.user_id) as like_count,
-                COUNT(DISTINCT comments.id) as comment_count
-            FROM posts
-            JOIN users ON posts.user_id = users.id
-            LEFT JOIN likes ON posts.id = likes.post_id
-            LEFT JOIN comments ON posts.id = comments.post_id
-            GROUP BY posts.id, posts.title, posts.content, posts.cover_image, posts.created_at, users.username, users.id, users.profile_image
-            ORDER BY posts.created_at DESC
-        ''')
-        
-        posts = cur.fetchall()
-        
-        # Get current user's liked posts if logged in
-        user_liked_posts = set()
-        if 'user_id' in session:
-            cur.execute(
-                'SELECT post_id FROM likes WHERE user_id = %s',
-                (session['user_id'],)
-            )
-            user_liked_posts = {row['post_id'] for row in cur.fetchall()}
-        
-        # Attach like status and tags for each post
-        for post in posts:
-            post['liked_by_user'] = post['id'] in user_liked_posts
-            cur.execute('''
-                SELECT tags.id,
-                       tags.name
-                FROM tags
-                JOIN post_tags ON tags.id = post_tags.tag_id
-                WHERE post_tags.post_id = %s
-                ORDER BY tags.name ASC
-            ''', (post['id'],))
-            post['tags'] = cur.fetchall()
+        with db_cursor() as cur:
+            cur.execute('SELECT COUNT(*) AS count FROM posts')
+            total_count = cur.fetchone()['count']
+            pagination = build_pagination(total_count, page)
 
-        cur.close()
-        conn.close()
-        
-        return render_template('index.html', posts=posts)
-        
+            cur.execute(f'''
+                SELECT 
+                    posts.id,
+                    posts.title,
+                    posts.content,
+                    posts.cover_image,
+                    posts.created_at,
+                    users.username,
+                    users.id as user_id,
+                    users.profile_image,
+                    COUNT(DISTINCT likes.user_id) as like_count,
+                    COUNT(DISTINCT comments.id) as comment_count
+                FROM posts
+                JOIN users ON posts.user_id = users.id
+                LEFT JOIN likes ON posts.id = likes.post_id
+                LEFT JOIN comments ON posts.id = comments.post_id
+                GROUP BY posts.id, posts.title, posts.content, posts.cover_image, posts.created_at, users.username, users.id, users.profile_image
+                ORDER BY {order_by}
+                LIMIT %s OFFSET %s
+            ''', (pagination['limit'], pagination['offset']))
+            posts = cur.fetchall()
+
+            user_liked_posts = set()
+            if 'user_id' in session:
+                cur.execute(
+                    'SELECT post_id FROM likes WHERE user_id = %s',
+                    (session['user_id'],)
+                )
+                user_liked_posts = {row['post_id'] for row in cur.fetchall()}
+
+            for post in posts:
+                post['liked_by_user'] = post['id'] in user_liked_posts
+
+            attach_tags_to_posts(cur, posts)
+
+        return render_template('index.html', posts=posts, pagination=pagination, sort=sort)
+
     except Exception:
         app.logger.exception('Error loading home page')
-        return render_template('index.html', posts=[], error='Unable to load posts right now.')
-    
+        return render_template('index.html', posts=[], pagination=None, sort=sort, error='Unable to load posts right now.')
+
 @app.route('/post/<int:post_id>')
 def post_detail(post_id):
     """Display a single post with full Markdown, likes, tags, and comments."""
     try:
-        conn = get_db_connection()
-        cur = conn.cursor()
+        with db_cursor() as cur:
+            cur.execute('''
+                SELECT
+                    posts.id,
+                    posts.title,
+                    posts.content,
+                    posts.cover_image,
+                    posts.created_at,
+                    posts.updated_at,
+                    users.username,
+                    users.id as user_id,
+                    users.profile_image,
+                    COUNT(DISTINCT likes.user_id) as like_count
+                FROM posts
+                JOIN users ON posts.user_id = users.id
+                LEFT JOIN likes ON posts.id = likes.post_id
+                WHERE posts.id = %s
+                GROUP BY posts.id, posts.title, posts.content, posts.cover_image, posts.created_at, posts.updated_at, users.username, users.id, users.profile_image
+            ''', (post_id,))
 
-        cur.execute('''
-            SELECT
-                posts.id,
-                posts.title,
-                posts.content,
-                posts.cover_image,
-                posts.created_at,
-                posts.updated_at,
-                users.username,
-                users.id as user_id,
-                users.profile_image,
-                COUNT(DISTINCT likes.user_id) as like_count
-            FROM posts
-            JOIN users ON posts.user_id = users.id
-            LEFT JOIN likes ON posts.id = likes.post_id
-            WHERE posts.id = %s
-            GROUP BY posts.id, posts.title, posts.content, posts.cover_image, posts.created_at, posts.updated_at, users.username, users.id, users.profile_image
-        ''', (post_id,))
+            post = cur.fetchone()
+            if not post:
+                return render_template('error.html', code=404, title='Post Not Found', message='The requested post does not exist.'), 404
 
-        post = cur.fetchone()
-        if not post:
-            cur.close()
-            conn.close()
-            return render_template('error.html', code=404, title='Post Not Found', message='The requested post does not exist.'), 404
+            post['liked_by_user'] = False
+            if 'user_id' in session:
+                cur.execute(
+                    'SELECT 1 FROM likes WHERE user_id = %s AND post_id = %s',
+                    (session['user_id'], post_id)
+                )
+                post['liked_by_user'] = cur.fetchone() is not None
 
-        post['liked_by_user'] = False
-        if 'user_id' in session:
-            cur.execute(
-                'SELECT 1 FROM likes WHERE user_id = %s AND post_id = %s',
-                (session['user_id'], post_id)
-            )
-            post['liked_by_user'] = cur.fetchone() is not None
+            cur.execute('''
+                SELECT
+                    comments.id,
+                    comments.user_id,
+                    comments.content,
+                    comments.created_at,
+                    users.username,
+                    users.profile_image
+                FROM comments
+                JOIN users ON comments.user_id = users.id
+                WHERE comments.post_id = %s
+                ORDER BY comments.created_at ASC
+            ''', (post_id,))
+            post['comments'] = cur.fetchall()
 
-        cur.execute('''
-            SELECT
-                comments.id,
-                comments.user_id,
-                comments.content,
-                comments.created_at,
-                users.username,
-                users.profile_image
-            FROM comments
-            JOIN users ON comments.user_id = users.id
-            WHERE comments.post_id = %s
-            ORDER BY comments.created_at ASC
-        ''', (post_id,))
-        post['comments'] = cur.fetchall()
-
-        cur.execute('''
-            SELECT tags.id, tags.name
-            FROM tags
-            JOIN post_tags ON tags.id = post_tags.tag_id
-            WHERE post_tags.post_id = %s
-            ORDER BY tags.name ASC
-        ''', (post_id,))
-        post['tags'] = cur.fetchall()
-
-        cur.close()
-        conn.close()
+            cur.execute('''
+                SELECT tags.id, tags.name
+                FROM tags
+                JOIN post_tags ON tags.id = post_tags.tag_id
+                WHERE post_tags.post_id = %s
+                ORDER BY tags.name ASC
+            ''', (post_id,))
+            post['tags'] = cur.fetchall()
 
         return render_template('post_detail.html', post=post)
 
@@ -267,138 +303,100 @@ def post_detail(post_id):
 @app.route('/tags')
 def all_tags_page():
     try:
-        conn = get_db_connection()
-        cur = conn.cursor()
-        
-        # Get all tags with post counts
-        cur.execute('''
-            SELECT 
-                tags.id,
-                tags.name,
-                COUNT(post_tags.post_id) as post_count
-            FROM tags
-            LEFT JOIN post_tags ON tags.id = post_tags.tag_id
-            GROUP BY tags.id, tags.name
-            HAVING COUNT(post_tags.post_id) > 0
-            ORDER BY post_count DESC, tags.name ASC
-        ''')
-        
-        tags = cur.fetchall()
-        cur.close()
-        conn.close()
-        
+        with db_cursor() as cur:
+            cur.execute('''
+                SELECT 
+                    tags.id,
+                    tags.name,
+                    COUNT(post_tags.post_id) as post_count
+                FROM tags
+                LEFT JOIN post_tags ON tags.id = post_tags.tag_id
+                GROUP BY tags.id, tags.name
+                HAVING COUNT(post_tags.post_id) > 0
+                ORDER BY post_count DESC, tags.name ASC
+            ''')
+            tags = cur.fetchall()
+
         return render_template('all_tags.html', tags=tags)
-        
+
     except Exception:
         app.logger.exception('Error loading tags page')
         return render_template('error.html', code=500, title='Server Error', message='Unable to load tags right now.'), 500
 
 @app.route('/tags/<int:tag_id>')
 def tag_page(tag_id):
+    page, sort, order_by = get_pagination_and_sort()
     try:
-        conn = get_db_connection()
-        cur = conn.cursor()
+        with db_cursor() as cur:
+            cur.execute('SELECT id, name FROM tags WHERE id = %s', (tag_id,))
+            tag = cur.fetchone()
 
-        # Get tag details
-        cur.execute('SELECT id, name FROM tags WHERE id = %s', (tag_id,))
-        tag = cur.fetchone()
+            if not tag:
+                return render_template('error.html', code=404, title='Tag Not Found', message='The requested tag does not exist.'), 404
 
-        if not tag:
-            cur.close()
-            conn.close()
-            return render_template('error.html', code=404, title='Tag Not Found', message='The requested tag does not exist.'), 404
+            cur.execute('SELECT COUNT(*) AS count FROM post_tags WHERE tag_id = %s', (tag_id,))
+            total_count = cur.fetchone()['count']
+            pagination = build_pagination(total_count, page)
 
-        # Get posts with this tag
-        cur.execute('''
-            SELECT
-                posts.id,
-                posts.title,
-                posts.content,
-                posts.created_at,
-                users.username,
-                users.id as user_id,
-                COUNT(DISTINCT comments.id) as comment_count
-            FROM posts
-            JOIN post_tags ON posts.id = post_tags.post_id
-            JOIN users ON posts.user_id = users.id
-            LEFT JOIN comments ON posts.id = comments.post_id
-            WHERE post_tags.tag_id = %s
-            GROUP BY posts.id, posts.title, posts.content, posts.created_at, users.username, users.id
-            ORDER BY posts.created_at DESC
-        ''', (tag_id,))
+            cur.execute(f'''
+                SELECT
+                    posts.id,
+                    posts.title,
+                    posts.content,
+                    posts.created_at,
+                    users.username,
+                    users.id as user_id,
+                    COUNT(DISTINCT likes.user_id) as like_count,
+                    COUNT(DISTINCT comments.id) as comment_count
+                FROM posts
+                JOIN post_tags ON posts.id = post_tags.post_id
+                JOIN users ON posts.user_id = users.id
+                LEFT JOIN likes ON posts.id = likes.post_id
+                LEFT JOIN comments ON posts.id = comments.post_id
+                WHERE post_tags.tag_id = %s
+                GROUP BY posts.id, posts.title, posts.content, posts.created_at, users.username, users.id
+                ORDER BY {order_by}
+                LIMIT %s OFFSET %s
+            ''', (tag_id, pagination['limit'], pagination['offset']))
+            posts = cur.fetchall()
 
-        posts = cur.fetchall()
+            attach_tags_to_posts(cur, posts)
 
-        # Get tags for each post
-        for post in posts:
-            cur.execute('''
-                SELECT tags.id, tags.name
-                FROM tags
-                JOIN post_tags ON tags.id = post_tags.tag_id
-                WHERE post_tags.post_id = %s
-                ORDER BY tags.name ASC
-            ''', (post['id'],))
-            post['tags'] = cur.fetchall()
-
-        cur.close()
-        conn.close()
-
-        return render_template('tag_page.html', tag=tag, posts=posts)
+        return render_template('tag_page.html', tag=tag, posts=posts, pagination=pagination, sort=sort)
 
     except Exception:
         app.logger.exception('Error loading tag page')
         return render_template('error.html', code=500, title='Server Error', message='Unable to load posts for this tag right now.'), 500
-    
+
 @app.route('/liked-posts')
 def liked_posts_page():
-    # Check if user is logged in 
     if 'user_id' not in session:
         return redirect('/login')
-    
-    try:
-        conn = get_db_connection()
-        cur = conn.cursor()
-        
-        user_id = session['user_id']
-        
-        # Get all posts liked by the user
-        cur.execute('''
-            SELECT
-                posts.id,
-                posts.title,
-                posts.content,
-                posts.created_at,
-                users.username,
-                users.id as user_id,
-                COUNT(DISTINCT comments.id) as comment_count,
-                COUNT(DISTINCT post_likes.user_id) as like_count
-            FROM likes
-            JOIN posts ON likes.post_id = posts.id
-            JOIN users ON posts.user_id = users.id
-            LEFT JOIN comments ON posts.id = comments.post_id
-            LEFT JOIN likes as post_likes ON posts.id = post_likes.post_id
-            WHERE likes.user_id = %s
-            GROUP BY posts.id, posts.title, posts.content, posts.created_at, users.username, users.id
-            ORDER BY posts.created_at DESC
-        ''', (user_id,))
-        
-        posts = cur.fetchall()
-        
-        # Get tags for each post
-        for post in posts:
-            cur.execute('''
-                SELECT tags.id,
-                       tags.name
-                FROM tags
-                JOIN post_tags ON tags.id = post_tags.tag_id
-                WHERE post_tags.post_id = %s
-                ORDER BY tags.name ASC
-            ''', (post['id'],))
-            
-            post['tags'] = cur.fetchall()
 
-        cur.close()
-        conn.close()
+    try:
+        with db_cursor() as cur:
+            cur.execute('''
+                SELECT
+                    posts.id,
+                    posts.title,
+                    posts.content,
+                    posts.created_at,
+                    users.username,
+                    users.id as user_id,
+                    COUNT(DISTINCT comments.id) as comment_count,
+                    COUNT(DISTINCT post_likes.user_id) as like_count
+                FROM likes
+                JOIN posts ON likes.post_id = posts.id
+                JOIN users ON posts.user_id = users.id
+                LEFT JOIN comments ON posts.id = comments.post_id
+                LEFT JOIN likes as post_likes ON posts.id = post_likes.post_id
+                WHERE likes.user_id = %s
+                GROUP BY posts.id, posts.title, posts.content, posts.created_at, users.username, users.id
+                ORDER BY posts.created_at DESC
+            ''', (session['user_id'],))
+            posts = cur.fetchall()
+
+            attach_tags_to_posts(cur, posts)
 
         return render_template('liked_posts.html', posts=posts)
 
@@ -414,178 +412,157 @@ def register_page():
 def login_page():
     return render_template('login.html')
 
-
 @app.route('/create-post')
 def create_post_page():
-    # Check if user is logged in 
     if 'user_id' not in session:
         return redirect('/login')
     return render_template('create_post.html')
 
 @app.route('/edit-post/<int:post_id>')
 def edit_post_page(post_id):
-    # Check if user is logged in 
     if 'user_id' not in session:
         return redirect('/login')
-    
+
     try:
-        conn = get_db_connection()
-        cur = conn.cursor()
-        
-        # Get post and verify ownership
-        cur.execute('''
-            SELECT id, user_id, title, content, cover_image
-            FROM posts
-            WHERE id = %s
-        ''', (post_id,))
+        with db_cursor() as cur:
+            cur.execute('''
+                SELECT id, user_id, title, content, cover_image
+                FROM posts
+                WHERE id = %s
+            ''', (post_id,))
+            post = cur.fetchone()
 
-        post = cur.fetchone()
+            if not post:
+                return render_template('error.html', code=404, title='Post Not Found', message='The requested post does not exist.'), 404
 
-        if not post:
-            cur.close()
-            conn.close()
-            return render_template('error.html', code=404, title='Post Not Found', message='The requested post does not exist.'), 404
+            if post['user_id'] != session['user_id']:
+                return render_template('error.html', code=403, title='Forbidden', message='You can only edit your own posts.'), 403
 
-        if post['user_id'] != session['user_id']:
-            cur.close()
-            conn.close()
-            return render_template('error.html', code=403, title='Forbidden', message='You can only edit your own posts.'), 403
-
-        # Load existing tags for the edit form
-        cur.execute('''
-            SELECT tags.name
-            FROM tags
-            JOIN post_tags ON tags.id = post_tags.tag_id
-            WHERE post_tags.post_id = %s
-            ORDER BY tags.name ASC
-        ''', (post_id,))
-        post['tags'] = ', '.join(row['name'] for row in cur.fetchall())
-
-        cur.close()
-        conn.close()
+            cur.execute('''
+                SELECT tags.name
+                FROM tags
+                JOIN post_tags ON tags.id = post_tags.tag_id
+                WHERE post_tags.post_id = %s
+                ORDER BY tags.name ASC
+            ''', (post_id,))
+            post['tags'] = ', '.join(row['name'] for row in cur.fetchall())
 
         return render_template('edit_post.html', post=post)
-    
+
     except Exception:
         app.logger.exception('Error loading post for editing')
         return render_template('error.html', code=500, title='Server Error', message='Unable to load post right now.'), 500
-    
-# User profile route    
+
 @app.route('/user/<username>')
 def user_profile(username):
     """Display user profile page"""
+    page, sort, order_by = get_pagination_and_sort()
     try:
-        conn = get_db_connection()
-        cur = conn.cursor()
-        
-        # Get user information
-        cur.execute('''
-            SELECT id, username, email, profile_image, created_at 
-            FROM users 
-            WHERE username = %s
-        ''', (username,))
-        
-        user = cur.fetchone()
-        
-        if not user:
-            cur.close()
-            conn.close()
-            return render_template('error.html', code=404, title='User Not Found', message='The requested user profile does not exist.'), 404
-        
-        # Get user's posts with comment counts
-        cur.execute('''
-            SELECT 
-                posts.id,
-                posts.title,
-                posts.content,
-                posts.cover_image,
-                posts.created_at,
-                posts.updated_at,
-                COUNT(DISTINCT comments.id) as comment_count
-            FROM posts
-            LEFT JOIN comments ON posts.id = comments.post_id
-            WHERE posts.user_id = %s
-            GROUP BY posts.id, posts.title, posts.content, posts.cover_image, posts.created_at, posts.updated_at
-            ORDER BY posts.created_at DESC
-        ''', (user['id'],))
-        
-        posts = cur.fetchall()
-        
-        cur.close()
-        conn.close()
-        
-        return render_template('user_profile.html', user=user, posts=posts)
-    
+        with db_cursor() as cur:
+            cur.execute('''
+                SELECT id, username, email, profile_image, created_at 
+                FROM users 
+                WHERE username = %s
+            ''', (username,))
+            user = cur.fetchone()
+
+            if not user:
+                return render_template('error.html', code=404, title='User Not Found', message='The requested user profile does not exist.'), 404
+
+            cur.execute('SELECT COUNT(*) AS count FROM posts WHERE user_id = %s', (user['id'],))
+            total_count = cur.fetchone()['count']
+            pagination = build_pagination(total_count, page)
+
+            cur.execute(f'''
+                SELECT 
+                    posts.id,
+                    posts.title,
+                    posts.content,
+                    posts.cover_image,
+                    posts.created_at,
+                    posts.updated_at,
+                    COUNT(DISTINCT likes.user_id) as like_count,
+                    COUNT(DISTINCT comments.id) as comment_count
+                FROM posts
+                LEFT JOIN likes ON posts.id = likes.post_id
+                LEFT JOIN comments ON posts.id = comments.post_id
+                WHERE posts.user_id = %s
+                GROUP BY posts.id, posts.title, posts.content, posts.cover_image, posts.created_at, posts.updated_at
+                ORDER BY {order_by}
+                LIMIT %s OFFSET %s
+            ''', (user['id'], pagination['limit'], pagination['offset']))
+            posts = cur.fetchall()
+
+        return render_template('user_profile.html', user=user, posts=posts, pagination=pagination, sort=sort)
+
     except Exception:
         app.logger.exception('Error loading user profile')
         return render_template('error.html', code=500, title='Server Error', message='Unable to load user profile right now.'), 500
-    
+
 @app.route('/search')
 def search_page():
+    page, sort, order_by = get_pagination_and_sort()
     query = request.args.get('q', '').strip()
     if not query:
-        return render_template('search.html', posts=[], query='')
-    
+        return render_template('search.html', posts=[], query='', pagination=None, sort=sort)
+
     try:
-        conn = get_db_connection()
-        cur = conn.cursor()
-        
-        # Search posts by title or content
         search_query = f"%{query}%"
-        cur.execute('''
-            SELECT 
-                posts.id,
-                posts.title,
-                posts.content,
-                posts.created_at,
-                users.username,
-                users.id as user_id,
-                COUNT(comments.id) as comment_count
-            FROM posts
-            JOIN users ON posts.user_id = users.id
-            LEFT JOIN comments ON posts.id = comments.post_id
-            WHERE posts.title ILIKE %s OR posts.content ILIKE %s
-            GROUP BY posts.id, posts.title, posts.content, posts.created_at, users.username, users.id
-            ORDER BY posts.created_at DESC
-        ''', (search_query, search_query))
-        
-        posts = cur.fetchall()
-        
-        cur.close()
-        conn.close()
-        
-        return render_template('search.html', posts=posts, query=query)
-    
+        with db_cursor() as cur:
+            cur.execute('''
+                SELECT COUNT(*) AS count
+                FROM posts
+                WHERE posts.title ILIKE %s OR posts.content ILIKE %s
+            ''', (search_query, search_query))
+            total_count = cur.fetchone()['count']
+            pagination = build_pagination(total_count, page)
+
+            cur.execute(f'''
+                SELECT 
+                    posts.id,
+                    posts.title,
+                    posts.content,
+                    posts.created_at,
+                    users.username,
+                    users.id as user_id,
+                    COUNT(DISTINCT likes.user_id) as like_count,
+                    COUNT(DISTINCT comments.id) as comment_count
+                FROM posts
+                JOIN users ON posts.user_id = users.id
+                LEFT JOIN likes ON posts.id = likes.post_id
+                LEFT JOIN comments ON posts.id = comments.post_id
+                WHERE posts.title ILIKE %s OR posts.content ILIKE %s
+                GROUP BY posts.id, posts.title, posts.content, posts.created_at, users.username, users.id
+                ORDER BY {order_by}
+                LIMIT %s OFFSET %s
+            ''', (search_query, search_query, pagination['limit'], pagination['offset']))
+            posts = cur.fetchall()
+
+        return render_template('search.html', posts=posts, query=query, pagination=pagination, sort=sort)
+
     except Exception:
         app.logger.exception('Error searching posts')
-        return render_template('search.html', posts=[], query=query, error='Unable to search posts right now.')
-    
+        return render_template('search.html', posts=[], query=query, pagination=None, sort=sort, error='Unable to search posts right now.')
+
 @app.route('/settings')
 def settings_page():
-    # Check if user is logged in 
     if 'user_id' not in session:
         return redirect('/login')
-    
+
     try:
-        conn = get_db_connection()
-        cur = conn.cursor()
-        
-        # Get user information
-        cur.execute('''
-            SELECT id, username, email, profile_image 
-            FROM users 
-            WHERE id = %s
-        ''', (session['user_id'],))
-        
-        user = cur.fetchone()
-        cur.close()
-        conn.close()
-        
+        with db_cursor() as cur:
+            cur.execute('''
+                SELECT id, username, email, profile_image 
+                FROM users 
+                WHERE id = %s
+            ''', (session['user_id'],))
+            user = cur.fetchone()
+
         if not user:
             return render_template('error.html', code=404, title='User Not Found', message='Your account could not be found.'), 404
-        
+
         return render_template('settings.html', user=user)
-    
+
     except Exception:
         app.logger.exception('Error loading settings page')
         return render_template('error.html', code=500, title='Server Error', message='Unable to load settings right now.'), 500

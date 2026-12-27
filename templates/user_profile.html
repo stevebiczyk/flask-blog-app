@@ -1,4 +1,6 @@
-{% extends 'base.html' %} {% block title %}{{ user.username }}'s Profile - My
+{% extends 'base.html' %}
+{% from '_pagination.html' import sort_bar, pagination_nav %}
+{% block title %}{{ user.username }}'s Profile - My
 Blog{% endblock %} {% block content %}
 <div class="profile-container">
   <div class="profile-header">
@@ -18,15 +20,20 @@ Blog{% endblock %} {% block content %}
       <p class="profile-meta">
         Member since: {{ user.created_at.strftime('%B %d, %Y') }}
       </p>
+      {% set total = pagination.total_count if pagination else posts|length %}
       <p class="profile-stats">
-        <strong>{{ posts|length }}</strong> post{{ 's' if posts|length != 1 else
-        '' }}
+        <strong>{{ total }}</strong> post{{ 's' if total != 1 else '' }}
       </p>
     </div>
   </div>
 
   <div class="profile-posts">
-    <h3>Posts by {{ user.username }}</h3>
+    <div class="list-header">
+      <h3>Posts by {{ user.username }}</h3>
+      {% if posts %}
+      {{ sort_bar(sort|default('newest'), 'user_profile', {'username': user.username}) }}
+      {% endif %}
+    </div>
     {% if posts %}
     <div class="posts-list">
       {% for post in posts %}
@@ -35,6 +42,7 @@ Blog{% endblock %} {% block content %}
         <h4><a href="/post/{{ post.id }}">{{ post.title }}</a></h4>
         <div class="post-meta">
           <span class="date">{{ post.created_at.strftime('%B %d, %Y') }}</span>
+          <span class="likes">❤️ {{ post.like_count }}</span>
           {% if post.comment_count is defined %}
           <span class="comments">
             {{ post.comment_count }} comment{{ 's' if post.comment_count != 1
@@ -49,6 +57,7 @@ Blog{% endblock %} {% block content %}
       </article>
       {% endfor %}
     </div>
+    {{ pagination_nav(pagination, sort|default('newest'), 'user_profile', {'username': user.username}) }}
     {% else %}
     <p class="no-posts">{{ user.username }} hasn't posted anything yet.</p>
     {% endif %}

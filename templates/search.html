@@ -1,4 +1,6 @@
-{% extends 'base.html' %} {% block title %} Search Results - My Blog {% endblock
+{% extends 'base.html' %}
+{% from '_pagination.html' import sort_bar, pagination_nav %}
+{% block title %} Search Results - My Blog {% endblock
 title %} {% block content %}
 <div class="search-container">
   <div class="search-header">
@@ -12,17 +14,21 @@ title %} {% block content %}
         class="search-input"
         autofocus
       />
+      <input type="hidden" name="sort" value="{{ sort|default('newest') }}" />
       <button type="submit" class="search-btn">Search</button>
     </form>
   </div>
 
-  {% if query %}
+  {% if error %}
+  <div class="error" role="alert">{{ error }}</div>
+  {% elif query %}
   <div class="search-results-info">
     {% if posts %}
+    {% set total = pagination.total_count if pagination else posts|length %}
     <p>
-      Found <strong>{{ posts|length }}</strong> result{{ 's' if posts|length !=
-      1 else '' }} for "<strong>{{ query }}</strong>"
+      Found <strong>{{ total }}</strong> result{{ 's' if total != 1 else '' }} for "<strong>{{ query }}</strong>"
     </p>
+    {{ sort_bar(sort|default('newest'), 'search_page', {'q': query}) }}
     {% else %}
     <p>No results found for "<strong>{{ query }}</strong>"</p>
     <p class="search-tip">Try different keywords or check your spelling.</p>
@@ -42,6 +48,7 @@ title %} {% block content %}
           ></span
         >
         <span class="date">{{ post.created_at.strftime('%B %d, %Y') }}</span>
+        <span class="likes">❤️ {{ post.like_count }}</span>
         <span class="comments"
           >{{ post.comment_count }} comment{{ 's' if post.comment_count != 1
           else '' }}</span
@@ -53,6 +60,7 @@ title %} {% block content %}
     </article>
     {% endfor %}
   </div>
+  {{ pagination_nav(pagination, sort|default('newest'), 'search_page', {'q': query}) }}
   {% endif %} {% else %}
   <div class="search-empty">
     <p>Enter a search term to find posts.</p>
