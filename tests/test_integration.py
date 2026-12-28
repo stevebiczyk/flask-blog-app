@@ -1,0 +1,228 @@
+def test_auth_lifecycle_and_public_users_hides_email(client, test_db, register_and_login):
+    # Validation errors
+    bad_pw = client.post(
+        "/api/register",
+        json={"username": "bob", "email": "bob@example.com", "password": "short"},
+    )
+    assert bad_pw.status_code == 400
+
+    bad_email = client.post(
+        "/api/register",
+        json={"username": "bob", "email": "not-an-email", "password": "password123"},
+    )
+    assert bad_email.status_code == 400
+
+    # Successful registration & login
+    user = register_and_login(client, "alice", "alice@example.com", "password123")
+    assert user["username"] == "alice"
+
+    # Duplicate registration returns 409 Conflict
+    dup = client.post(
+        "/api/register",
+        json={"username": "alice", "email": "alice2@example.com", "password": "password123"},
+    )
+    assert dup.status_code == 409
+
+    # Public /api/users must never expose email addresses
+    public_users = client.get("/api/users")
+    assert public_users.status_code == 200
+    for u in public_users.get_json()["users"]:
+        assert "email" not in u
+
+    # Update profile bio & email
+    upd = client.put("/api/profile", json={"email": "newalice@example.com", "bio": "Flask writer"})
+    assert upd.status_code == 200
+    assert upd.get_json()["user"]["bio"] == "Flask writer"
+
+    # Change password
+    wrong_pw = client.put(
+        "/api/account/password",
+        json={"current_password": "wrong", "new_password": "newpassword123"},
+    )
+    assert wrong_pw.status_code == 401
+
+    ok_pw = client.put(
+        "/api/account/password",
+        json={"current_password": "password123", "new_password": "newpassword123"},
+    )
+    assert ok_pw.status_code == 200
+
+    # Logout and re-login with new password
+    client.post("/api/logout")
+    relogin = client.post("/api/login", json={"username": "alice", "password": "newpassword123"})
+    assert relogin.status_code == 200
+
+    # Delete account requires matching password
+    bad_del = client.delete("/api/account", json={"password": "wrong"})
+    assert bad_del.status_code == 401
+
+    ok_del = client.delete("/api/account", json={"password": "newpassword123"})
+    assert ok_del.status_code == 200
+    assert client.get("/api/me").status_code == 401
+
+
+def test_post_crud_tag_preservation_and_ownership(flask_app, client, test_db, register_and_login):
+    register_and_login(client, "alice", "alice@example.com", "password123")
+
+    created = client.post(
+        "/api/posts",
+        json={"title": "Hello Flask", "content": "Post body", "tags": ["Python", "Flask"]},
+    )
+    assert created.status_code == 201
+    post_id = created.get_json()["post"]["id"]
+
+    # Omitting tags on PUT must preserve existing tags (Phase 1 regression)
+    upd_no_tags = client.put(
+        f"/api/posts/{post_id}",
+        json={"title": "Hello Flask v2", "content": "Updated body"},
+    )
+    assert upd_no_tags.status_code == 200
+    assert set(upd_no_tags.get_json()["post"]["tags"]) == {"flask", "python"}
+
+    # Explicitly sending empty tags clears them
+    upd_clear = client.put(
+        f"/api/posts/{post_id}",
+        json={"title": "Hello Flask v3", "content": "Updated body", "tags": []},
+    )
+    assert upd_clear.status_code == 200
+    assert upd_clear.get_json()["post"]["tags"] == []
+
+    # Second user cannot edit or delete Alice's post
+    bob_client = flask_app.test_client()
+    register_and_login(bob_client, "bob", "bob@example.com", "password123")
+
+    assert bob_client.put(f"/api/posts/{post_id}", json={"title": "Hack"}).status_code == 403
+    assert bob_client.delete(f"/api/posts/{post_id}").status_code == 403
+
+    # Alice can delete her own post
+    assert client.delete(f"/api/posts/{post_id}").status_code == 200
+    assert client.get(f"/api/posts/{post_id}").status_code == 404
+
+
+def test_like_unlike_toggle_and_liked_posts_count(flask_app, client, test_db, register_and_login):
+    register_and_login(client, "alice", "alice@example.com", "password123")
+    post_id = client.post(
+        "/api/posts",
+        json={"title": "Likeable", "content": "Content"},
+    ).get_json()["post"]["id"]
+
+    # Like -> count 1
+    liked = client.post(f"/api/posts/{post_id}/like")
+    assert liked.status_code == 200
+    assert liked.get_json()["liked"] is True
+    assert liked.get_json()["like_count"] == 1
+
+    # Unlike -> count 0 (Phase 1 regression)
+    unliked = client.post(f"/api/posts/{post_id}/like")
+    assert unliked.status_code == 200
+    assert unliked.get_json()["liked"] is False
+    assert unliked.get_json()["like_count"] == 0
+
+    # Two users like the post -> /liked-posts must report 2, not 1 (Phase 1 regression)
+    client.post(f"/api/posts/{post_id}/like")
+    bob_client = flask_app.test_client()
+    register_and_login(bob_client, "bob", "bob@example.com", "password123")
+    bob_client.post(f"/api/posts/{post_id}/like")
+
+    page = client.get("/liked-posts")
+    assert page.status_code == 200
+    assert "❤️ 2" in page.get_data(as_text=True)
+
+
+def test_comments_crud_and_authorization(flask_app, client, test_db, register_and_login):
+    alice = register_and_login(client, "alice", "alice@example.com", "password123")
+    post_id = client.post(
+        "/api/posts",
+        json={"title": "Commentable", "content": "Body"},
+    ).get_json()["post"]["id"]
+
+    # Blank comment rejected
+    assert client.post(f"/api/posts/{post_id}/comments", json={"content": "   "}).status_code == 400
+
+    # Create comment
+    c = client.post(f"/api/posts/{post_id}/comments", json={"content": "First!"})
+    assert c.status_code == 201
+    comment_id = c.get_json()["comment"]["id"]
+
+    # GET includes user_id
+    listed = client.get(f"/api/posts/{post_id}/comments")
+    assert listed.status_code == 200
+    assert listed.get_json()["comments"][0]["user_id"] == alice["id"]
+
+    # Bob cannot edit or delete Alice's comment
+    bob_client = flask_app.test_client()
+    register_and_login(bob_client, "bob", "bob@example.com", "password123")
+    assert bob_client.put(f"/api/comments/{comment_id}", json={"content": "Nope"}).status_code == 403
+    assert bob_client.delete(f"/api/comments/{comment_id}").status_code == 403
+
+    # Alice can edit and delete
+    assert client.put(f"/api/comments/{comment_id}", json={"content": "Edited!"}).status_code == 200
+    assert client.delete(f"/api/comments/{comment_id}").status_code == 200
+    assert client.get(f"/api/posts/{post_id}/comments").get_json()["comments"] == []
+
+
+def test_search_tags_drafts_and_xss_regression(flask_app, client, test_db, register_and_login):
+    register_and_login(client, "alice", "alice@example.com", "password123")
+
+    # Empty search API returns 'query': '' key (Phase 1 regression)
+    empty = client.get("/api/posts/search")
+    assert empty.status_code == 200
+    assert empty.get_json()["query"] == ""
+
+    # Create published post with potential XSS and a tag
+    pub = client.post(
+        "/api/posts",
+        json={
+            "title": "PostgreSQL Guide",
+            "content": "Safe <script>alert('xss')</script> guide",
+            "tags": ["database", "postgres"],
+        },
+    ).get_json()["post"]
+
+    # Search finds by title, content, tag, and author
+    for term in ("PostgreSQL", "guide", "database", "alice"):
+        res = client.get(f"/api/posts/search?q={term}")
+        assert res.status_code == 200
+        assert res.get_json()["count"] == 1
+
+    # Stored XSS is stripped on rendered /post/<id>
+    detail = client.get(f"/post/{pub['id']}")
+    assert detail.status_code == 200
+    assert "<script>alert('xss')</script>" not in detail.get_data(as_text=True)
+
+    # Draft is isolated from other users until published
+    draft = client.post(
+        "/api/posts",
+        json={"title": "Secret Draft", "content": "Hidden", "tags": ["secret"], "is_draft": True},
+    ).get_json()["post"]
+
+    bob_client = flask_app.test_client()
+    register_and_login(bob_client, "bob", "bob@example.com", "password123")
+
+    assert bob_client.get(f"/api/posts/{draft['id']}").status_code == 404
+    assert bob_client.get(f"/post/{draft['id']}").status_code == 404
+    assert bob_client.get("/api/posts/search?q=Secret").get_json()["count"] == 0
+    assert bob_client.post(f"/api/posts/{draft['id']}/like").status_code == 404
+    assert bob_client.post(f"/api/posts/{draft['id']}/comments", json={"content": "hi"}).status_code == 404
+
+    # Author sees draft and can publish it
+    assert len(client.get("/api/drafts").get_json()["posts"]) == 1
+    assert client.put(f"/api/posts/{draft['id']}", json={"is_draft": False}).status_code == 200
+    assert bob_client.get(f"/api/posts/{draft['id']}").status_code == 200
+
+    # Tag page renders cleanly (Phase 1 duplicate template regression)
+    tags = client.get("/api/tags?q=data").get_json()["tags"]
+    assert tags and tags[0]["name"] == "database"
+    assert client.get(f"/tags/{tags[0]['id']}").status_code == 200
+
+
+def test_csrf_protection_enforced(flask_app):
+    prev = flask_app.config["WTF_CSRF_ENABLED"]
+    flask_app.config["WTF_CSRF_ENABLED"] = True
+    try:
+        csrf_client = flask_app.test_client()
+        res = csrf_client.post("/api/login", json={"username": "alice", "password": "password123"})
+        assert res.status_code == 400
+        assert "csrf" in res.get_json()["error"].lower()
+    finally:
+        flask_app.config["WTF_CSRF_ENABLED"] = prev

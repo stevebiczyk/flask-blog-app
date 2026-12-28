@@ -1,0 +1,135 @@
+import pytest
+
+import app as blog_app
+from utils.image_handler import allowed_file, delete_image
+
+
+class TestMarkdownSanitization:
+    def test_strips_script_tags(self):
+        html = str(blog_app.markdown_filter("Hello <script>alert(1)</script> world"))
+        assert "<script" not in html.lower()
+        assert "alert(1)" not in html
+        assert "Hello" in html and "world" in html
+
+    def test_strips_event_handlers(self):
+        html = str(blog_app.markdown_filter('<img src="https://example.com/a.png" onerror="alert(1)">'))
+        assert "onerror" not in html.lower()
+
+    def test_blocks_javascript_urls_and_sets_rel(self):
+        bad = str(blog_app.markdown_filter("[click](javascript:alert(1))"))
+        assert "javascript:" not in bad.lower()
+
+        good = str(blog_app.markdown_filter("[docs](https://example.com)"))
+        assert 'href="https://example.com"' in good
+        assert 'rel="noopener noreferrer"' in good
+
+    def test_empty_markdown_returns_empty_markup(self):
+        assert str(blog_app.markdown_filter("")) == ""
+        assert str(blog_app.markdown_filter(None)) == ""
+
+
+class TestReadingTimeAndPagination:
+    @pytest.mark.parametrize(
+        "text,expected",
+        [
+            ("", "1 min read"),
+            (None, "1 min read"),
+            ("word " * 150, "1 min read"),
+            ("word " * 201, "2 min read"),
+            ("word " * 600, "3 min read"),
+        ],
+    )
+    def test_reading_time_filter(self, text, expected):
+        assert blog_app.reading_time_filter(text) == expected
+
+    def test_build_pagination_clamps_page(self):
+        p = blog_app.build_pagination(total_count=25, page=99, per_page=10)
+        assert p["total_pages"] == 3
+        assert p["page"] == 3
+        assert p["offset"] == 20
+        assert p["has_prev"] is True
+        assert p["has_next"] is False
+
+    def test_build_pagination_handles_empty_results(self):
+        p = blog_app.build_pagination(total_count=0, page=1, per_page=10)
+        assert p["total_pages"] == 1
+        assert p["page"] == 1
+        assert p["offset"] == 0
+        assert p["has_prev"] is False
+        assert p["has_next"] is False
+
+    def test_get_pagination_and_sort_sanitizes_query_params(self, flask_app):
+        with flask_app.test_request_context("/?page=abc&sort=DROP%20TABLE"):
+            page, sort, order_by = blog_app.get_pagination_and_sort()
+            assert page == 1
+            assert sort == "newest"
+            assert order_by == blog_app.SORT_OPTIONS["newest"]
+
+        with flask_app.test_request_context("/?page=-5&sort=popular"):
+            page, sort, order_by = blog_app.get_pagination_and_sort()
+            assert page == 1
+            assert sort == "popular"
+            assert order_by == blog_app.SORT_OPTIONS["popular"]
+
+
+class TestImageHandlerSecurity:
+    @pytest.mark.parametrize(
+        "filename,expected",
+        [
+            ("photo.jpg", True),
+            ("avatar.PNG", True),
+            ("anim.gif", True),
+            ("banner.webp", True),
+            ("shell.php", False),
+            ("script.svg", False),
+            ("noext", False),
+        ],
+    )
+    def test_allowed_file(self, filename, expected):
+        assert allowed_file(filename) is expected
+
+    @pytest.mark.parametrize(
+        "malicious_path",
+        [
+            "../app.py",
+            "style.css",
+            "uploads/../style.css",
+            "uploads_evil/file.jpg",
+            "uploads",
+        ],
+    )
+    def test_delete_image_blocks_paths_outside_uploads(self, flask_app, malicious_path):
+        with flask_app.app_context():
+            assert delete_image(malicious_path) is False
+
+
+class TestAuthGuards:
+    @pytest.mark.parametrize(
+        "path",
+        ["/liked-posts", "/create-post", "/edit-post/1", "/drafts", "/settings"],
+    )
+    def test_protected_pages_redirect_to_login(self, client, path):
+        res = client.get(path)
+        assert res.status_code == 302
+        assert "/login" in res.headers["Location"]
+
+    @pytest.mark.parametrize(
+        "method,path,json_body",
+        [
+            ("GET", "/api/me", None),
+            ("GET", "/api/drafts", None),
+            ("POST", "/api/posts", {"title": "Hi", "content": "Body"}),
+            ("PUT", "/api/posts/1", {"title": "Hi", "content": "Body"}),
+            ("DELETE", "/api/posts/1", None),
+            ("POST", "/api/posts/1/like", None),
+            ("POST", "/api/posts/1/comments", {"content": "Nice"}),
+            ("PUT", "/api/comments/1", {"content": "Edit"}),
+            ("DELETE", "/api/comments/1", None),
+            ("PUT", "/api/profile", {"bio": "Hello"}),
+            ("PUT", "/api/account/password", {"current_password": "a", "new_password": "password123"}),
+            ("DELETE", "/api/account", {"password": "password123"}),
+        ],
+    )
+    def test_protected_api_endpoints_require_auth(self, client, method, path, json_body):
+        res = client.open(path, method=method, json=json_body)
+        assert res.status_code == 401
