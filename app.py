@@ -1,11 +1,13 @@
 from flask import Flask, jsonify, render_template, session, redirect, request
 from flask_wtf.csrf import CSRFProtect, CSRFError
-from db.connection import db_cursor
+from werkzeug.middleware.proxy_fix import ProxyFix
+from db.connection import db_cursor, close_db_pool
 from routes.users import users_bp
 from routes.posts import posts_bp
 from routes.comments import comments_bp
 from routes.tags import tags_bp
 from routes.likes import likes_bp
+import atexit
 from datetime import datetime, timezone
 import logging
 import math
@@ -29,10 +31,23 @@ if not secret_key:
         'SECRET_KEY environment variable is not set. Copy .env.example to .env and configure it.'
     )
 
+IS_PRODUCTION = os.getenv('FLASK_ENV', '').lower() == 'production'
+SESSION_COOKIE_SECURE = os.getenv(
+    'SESSION_COOKIE_SECURE',
+    'true' if IS_PRODUCTION else 'false',
+).lower() in ('true', '1', 'yes')
+
 app.config['SECRET_KEY'] = secret_key
 app.config['MAX_CONTENT_LENGTH'] = 6 * 1024 * 1024  # 6 MB cap for 5 MB uploads + form fields
 app.config['SESSION_COOKIE_HTTPONLY'] = True
 app.config['SESSION_COOKIE_SAMESITE'] = 'Lax'
+app.config['SESSION_COOKIE_SECURE'] = SESSION_COOKIE_SECURE
+app.config['PREFERRED_URL_SCHEME'] = 'https' if SESSION_COOKIE_SECURE else 'http'
+
+if os.getenv('TRUST_PROXY', '').lower() in ('true', '1', 'yes'):
+    app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1, x_prefix=1)
+
+atexit.register(close_db_pool)
 
 csrf = CSRFProtect(app)
 
@@ -639,8 +654,13 @@ def settings_page():
         app.logger.exception('Error loading settings page')
         return render_template('error.html', code=500, title='Server Error', message='Unable to load settings right now.'), 500
 
+@app.route('/health')
+def health_check():
+    """Lightweight liveness check endpoint for load balancers and containers."""
+    return jsonify({'status': 'ok'}), 200
+
 with app.app_context():
     init_upload_folders()
     
 if __name__ == '__main__':
-    app.run(debug=True)
+    app.run(debug=not IS_PRODUCTION)
