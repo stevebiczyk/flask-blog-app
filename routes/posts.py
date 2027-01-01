@@ -168,7 +168,10 @@ def create_post():
         raw_title = data.get('title')
         raw_content = data.get('content', '')
         raw_tags = data.get('tags', [])
-        is_draft = bool(data.get('is_draft', False))
+        raw_is_draft = data.get('is_draft', False)
+        if not isinstance(raw_is_draft, bool):
+            return jsonify({'error': 'is_draft must be a boolean'}), 400
+        is_draft = raw_is_draft
 
         if not isinstance(raw_title, str) or not isinstance(raw_content, str):
             return jsonify({'error': 'Title and content must be strings'}), 400
@@ -284,7 +287,10 @@ def update_post(post_id):
             return jsonify({'error': 'remove_cover_image must be a boolean'}), 400
         remove_cover_image = raw_remove_cover_image
         if 'is_draft' in data:
-            is_draft = bool(data['is_draft'])
+            raw_is_draft = data['is_draft']
+            if not isinstance(raw_is_draft, bool):
+                return jsonify({'error': 'is_draft must be a boolean'}), 400
+            is_draft = raw_is_draft
 
         if tags is not None and (not isinstance(tags, list) or not all(isinstance(t, str) for t in tags)):
             return jsonify({'error': 'Tags must be a list of strings'}), 400

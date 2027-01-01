@@ -315,3 +315,45 @@ def test_remove_cover_image_requires_real_boolean(flask_app, client, test_db, re
     assert true_res.status_code == 200
     assert true_res.get_json()["post"]["cover_image"] is None
     assert not os.path.exists(full_path)
+
+
+def test_is_draft_requires_real_boolean(client, test_db, register_and_login):
+    register_and_login(client, "alice", "alice@example.com", "password123")
+
+    # Non-boolean is_draft values must be rejected with 400 on create
+    for bad_value in ("false", "true", 1, 0, None, []):
+        res = client.post(
+            "/api/posts",
+            json={"title": "Bad Draft", "content": "Body", "is_draft": bad_value},
+        )
+        assert res.status_code == 400
+
+    # Omitted defaults to False (published)
+    created = client.post("/api/posts", json={"title": "Published", "content": "Body"})
+    assert created.status_code == 201
+    post = created.get_json()["post"]
+    assert post["is_draft"] is False
+    post_id = post["id"]
+
+    # Non-boolean is_draft values must be rejected with 400 on update (both full and toggle-only)
+    for bad_value in ("false", "true", 1, 0, None, []):
+        assert client.put(f"/api/posts/{post_id}", json={"is_draft": bad_value}).status_code == 400
+        assert (
+            client.put(
+                f"/api/posts/{post_id}",
+                json={"title": "Published", "content": "Body", "is_draft": bad_value},
+            ).status_code
+            == 400
+        )
+
+    # Original post stays published
+    assert client.get(f"/api/posts/{post_id}").get_json()["post"]["is_draft"] is False
+
+    # Actual booleans toggle cleanly
+    to_draft = client.put(f"/api/posts/{post_id}", json={"is_draft": True})
+    assert to_draft.status_code == 200
+    assert to_draft.get_json()["post"]["is_draft"] is True
+
+    to_pub = client.put(f"/api/posts/{post_id}", json={"is_draft": False})
+    assert to_pub.status_code == 200
+    assert to_pub.get_json()["post"]["is_draft"] is False
