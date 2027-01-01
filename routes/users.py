@@ -9,6 +9,7 @@ users_bp = Blueprint('users', __name__)
 
 USERNAME_RE = re.compile(r'^[A-Za-z0-9_.-]{3,50}$')
 EMAIL_RE = re.compile(r'^[^@\s]+@[^@\s]+\.[^@\s]+$')
+MAX_PASSWORD_BYTES = 72
 
 @users_bp.route('/register', methods=['POST'])
 def register():
@@ -38,7 +39,11 @@ def register():
     if len(password) < 8:
         return jsonify({'error': 'Password must be at least 8 characters long'}), 400
 
-    password_hash = bcrypt.hashpw(password.encode('utf-8'), bcrypt.gensalt()).decode('utf-8')
+    password_bytes = password.encode('utf-8')
+    if len(password_bytes) > MAX_PASSWORD_BYTES:
+        return jsonify({'error': 'Password must be 72 bytes or fewer'}), 400
+
+    password_hash = bcrypt.hashpw(password_bytes, bcrypt.gensalt()).decode('utf-8')
 
     try:
         with db_cursor(commit=True) as cur:
@@ -81,12 +86,16 @@ def login():
     if not username or not password:
         return jsonify({'error': 'Username and password are required'}), 400
 
+    password_bytes = password.encode('utf-8')
+    if len(password_bytes) > MAX_PASSWORD_BYTES:
+        return jsonify({'error': 'Invalid username or password'}), 401
+
     try:
         with db_cursor() as cur:
             cur.execute('SELECT id, username, password_hash FROM users WHERE username = %s', (username,))
             user = cur.fetchone()
 
-        if user and bcrypt.checkpw(password.encode('utf-8'), user['password_hash'].encode('utf-8')):
+        if user and bcrypt.checkpw(password_bytes, user['password_hash'].encode('utf-8')):
             session['user_id'] = user['id']
             session['username'] = user['username']
             return jsonify({'message': 'Login successful'}), 200
@@ -273,6 +282,13 @@ def change_password():
     if len(new_password) < 8:
         return jsonify({'error': 'New password must be at least 8 characters long'}), 400
 
+    current_password_bytes = current_password.encode('utf-8')
+    new_password_bytes = new_password.encode('utf-8')
+    if len(new_password_bytes) > MAX_PASSWORD_BYTES:
+        return jsonify({'error': 'New password must be 72 bytes or fewer'}), 400
+    if len(current_password_bytes) > MAX_PASSWORD_BYTES:
+        return jsonify({'error': 'Current password is incorrect'}), 401
+
     try:
         with db_cursor(commit=True) as cur:
             cur.execute('SELECT password_hash FROM users WHERE id = %s', (session['user_id'],))
@@ -280,10 +296,10 @@ def change_password():
             if not user:
                 return jsonify({'error': 'User not found'}), 404
 
-            if not bcrypt.checkpw(current_password.encode('utf-8'), user['password_hash'].encode('utf-8')):
+            if not bcrypt.checkpw(current_password_bytes, user['password_hash'].encode('utf-8')):
                 return jsonify({'error': 'Current password is incorrect'}), 401
 
-            new_hash = bcrypt.hashpw(new_password.encode('utf-8'), bcrypt.gensalt()).decode('utf-8')
+            new_hash = bcrypt.hashpw(new_password_bytes, bcrypt.gensalt()).decode('utf-8')
             cur.execute('UPDATE users SET password_hash = %s WHERE id = %s', (new_hash, session['user_id']))
 
         return jsonify({'message': 'Password updated successfully'}), 200
@@ -307,6 +323,10 @@ def delete_account():
     if not isinstance(password, str) or not password:
         return jsonify({'error': 'Password confirmation is required'}), 400
 
+    password_bytes = password.encode('utf-8')
+    if len(password_bytes) > MAX_PASSWORD_BYTES:
+        return jsonify({'error': 'Incorrect password'}), 401
+
     user_id = session['user_id']
     images_to_delete = []
 
@@ -317,7 +337,7 @@ def delete_account():
             if not user:
                 return jsonify({'error': 'User not found'}), 404
 
-            if not bcrypt.checkpw(password.encode('utf-8'), user['password_hash'].encode('utf-8')):
+            if not bcrypt.checkpw(password_bytes, user['password_hash'].encode('utf-8')):
                 return jsonify({'error': 'Incorrect password'}), 401
 
             if user['profile_image']:

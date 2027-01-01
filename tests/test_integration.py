@@ -407,3 +407,66 @@ def test_get_user_liked_posts_hides_drafts_from_other_viewers(flask_app, client,
     register_and_login(bob_client, "bob", "bob@example.com", "password123")
     bob_res = bob_client.get(f"/api/users/{alice['id']}/liked-posts").get_json()
     assert [p["id"] for p in bob_res["posts"]] == [pub_id]
+
+
+def test_password_72_byte_limit_ascii_and_unicode(client, test_db):
+    # 72-byte ASCII password succeeds on register and login; 73-byte fails cleanly
+    pw_72_ascii = "a" * 72
+    pw_73_ascii = "a" * 73
+
+    assert (
+        client.post(
+            "/api/register",
+            json={"username": "ascii73", "email": "ascii73@example.com", "password": pw_73_ascii},
+        ).status_code
+        == 400
+    )
+    assert (
+        client.post(
+            "/api/register",
+            json={"username": "ascii72", "email": "ascii72@example.com", "password": pw_72_ascii},
+        ).status_code
+        == 201
+    )
+    assert client.post("/api/login", json={"username": "ascii72", "password": pw_73_ascii}).status_code == 401
+    assert client.post("/api/login", json={"username": "ascii72", "password": pw_72_ascii}).status_code == 200
+
+    # Change password and delete account also reject 73-byte passwords cleanly (no 500)
+    assert (
+        client.put(
+            "/api/account/password",
+            json={"current_password": pw_72_ascii, "new_password": pw_73_ascii},
+        ).status_code
+        == 400
+    )
+    assert (
+        client.put(
+            "/api/account/password",
+            json={"current_password": pw_73_ascii, "new_password": "newpassword123"},
+        ).status_code
+        == 401
+    )
+    assert client.delete("/api/account", json={"password": pw_73_ascii}).status_code == 401
+
+    # Multi-byte Unicode: 'é' is 2 UTF-8 bytes (36 chars = 72 bytes, 37 chars = 74 bytes)
+    pw_72_utf8 = "é" * 36
+    pw_73_utf8 = "é" * 36 + "x"
+    assert len(pw_72_utf8.encode("utf-8")) == 72
+    assert len(pw_73_utf8.encode("utf-8")) == 73
+
+    assert (
+        client.post(
+            "/api/register",
+            json={"username": "utf8_73", "email": "utf8_73@example.com", "password": pw_73_utf8},
+        ).status_code
+        == 400
+    )
+    assert (
+        client.post(
+            "/api/register",
+            json={"username": "utf8_72", "email": "utf8_72@example.com", "password": pw_72_utf8},
+        ).status_code
+        == 201
+    )
+    assert client.post("/api/login", json={"username": "utf8_72", "password": pw_73_utf8}).status_code == 401
+    assert client.post("/api/login", json={"username": "utf8_72", "password": pw_72_utf8}).status_code == 200
