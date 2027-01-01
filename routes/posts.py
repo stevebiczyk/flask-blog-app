@@ -260,8 +260,8 @@ def update_post(post_id):
     is_draft = None
 
     if request.content_type and 'multipart/form-data' in request.content_type:
-        title = request.form.get('title', '').strip()
-        content = request.form.get('content', '').strip()
+        raw_title = request.form.get('title')
+        raw_content = request.form.get('content')
         if 'tags' in request.form:
             tags_input = request.form.get('tags', '')
             tags = [tag.strip() for tag in tags_input.split(',') if tag.strip()]
@@ -277,32 +277,41 @@ def update_post(post_id):
             return jsonify({'error': 'Invalid request body'}), 400
 
         raw_title = data.get('title')
-        raw_content = data.get('content', '')
+        raw_content = data.get('content')
         tags = data.get('tags')  # Only update tags if explicitly provided
-        remove_cover_image = bool(data.get('remove_cover_image', False))
+        raw_remove_cover_image = data.get('remove_cover_image', False)
+        if not isinstance(raw_remove_cover_image, bool):
+            return jsonify({'error': 'remove_cover_image must be a boolean'}), 400
+        remove_cover_image = raw_remove_cover_image
         if 'is_draft' in data:
             is_draft = bool(data['is_draft'])
 
-        if raw_title is not None:
-            if not isinstance(raw_title, str) or not raw_title.strip():
-                return jsonify({'error': 'Title is required'}), 400
-            title = raw_title.strip()
-        else:
-            title = None
-        if raw_content is not None and not isinstance(raw_content, str):
-            return jsonify({'error': 'Content must be a string'}), 400
         if tags is not None and (not isinstance(tags, list) or not all(isinstance(t, str) for t in tags)):
             return jsonify({'error': 'Tags must be a list of strings'}), 400
 
-        content = raw_content.strip() if isinstance(raw_content, str) else None
+    # Allow quick draft publish/unpublish calls (only is_draft sent) without resending title/content
+    is_draft_toggle_only = (
+        is_draft is not None
+        and raw_title is None
+        and raw_content is None
+        and tags is None
+        and not (cover_image_file and cover_image_file.filename)
+        and not remove_cover_image
+    )
 
-    # Allow quick draft publish/unpublish JSON calls without resending title/content
-    if title is None and is_draft is None:
-        return jsonify({'error': 'Title is required'}), 400
-    if title is not None and not title:
-        return jsonify({'error': 'Title is required'}), 400
-    if title is not None and len(title) > 200:
-        return jsonify({'error': 'Title must be 200 characters or fewer'}), 400
+    if is_draft_toggle_only:
+        title = None
+        content = None
+    else:
+        if not isinstance(raw_title, str) or not raw_title.strip():
+            return jsonify({'error': 'Title is required'}), 400
+        title = raw_title.strip()
+        if len(title) > 200:
+            return jsonify({'error': 'Title must be 200 characters or fewer'}), 400
+
+        if not isinstance(raw_content, str) or not raw_content.strip():
+            return jsonify({'error': 'Content is required'}), 400
+        content = raw_content.strip()
 
     saved_new_image = None
     cover_to_delete = None

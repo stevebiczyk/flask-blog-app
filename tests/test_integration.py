@@ -71,6 +71,30 @@ def test_post_crud_tag_preservation_and_ownership(flask_app, client, test_db, re
     assert created.status_code == 201
     post_id = created.get_json()["post"]["id"]
 
+    # Omitting or blanking content must fail with 400 and leave existing content intact (Bug 1)
+    assert client.put(f"/api/posts/{post_id}", json={"title": "Title Only"}).status_code == 400
+    assert client.put(f"/api/posts/{post_id}", json={"title": "Title Only", "content": "   "}).status_code == 400
+    assert client.put(f"/api/posts/{post_id}", json={"title": "Title Only", "content": None}).status_code == 400
+    assert (
+        client.put(
+            f"/api/posts/{post_id}",
+            data={"title": "Title Only"},
+            content_type="multipart/form-data",
+        ).status_code
+        == 400
+    )
+    assert (
+        client.put(
+            f"/api/posts/{post_id}",
+            data={"title": "Title Only", "content": "   "},
+            content_type="multipart/form-data",
+        ).status_code
+        == 400
+    )
+    unchanged = client.get(f"/api/posts/{post_id}").get_json()["post"]
+    assert unchanged["title"] == "Hello Flask"
+    assert unchanged["content"] == "Post body"
+
     # Omitting tags on PUT must preserve existing tags (Phase 1 regression)
     upd_no_tags = client.put(
         f"/api/posts/{post_id}",
@@ -91,7 +115,7 @@ def test_post_crud_tag_preservation_and_ownership(flask_app, client, test_db, re
     bob_client = flask_app.test_client()
     register_and_login(bob_client, "bob", "bob@example.com", "password123")
 
-    assert bob_client.put(f"/api/posts/{post_id}", json={"title": "Hack"}).status_code == 403
+    assert bob_client.put(f"/api/posts/{post_id}", json={"title": "Hack", "content": "Nope"}).status_code == 403
     assert bob_client.delete(f"/api/posts/{post_id}").status_code == 403
 
     # Alice can delete her own post
@@ -226,3 +250,68 @@ def test_csrf_protection_enforced(flask_app):
         assert "csrf" in res.get_json()["error"].lower()
     finally:
         flask_app.config["WTF_CSRF_ENABLED"] = prev
+
+
+def test_remove_cover_image_requires_real_boolean(flask_app, client, test_db, register_and_login):
+    import io
+    import os
+    from PIL import Image
+
+    register_and_login(client, "alice", "alice@example.com", "password123")
+
+    img_buf = io.BytesIO()
+    Image.new("RGB", (20, 20), (100, 150, 200)).save(img_buf, format="PNG")
+    img_buf.seek(0)
+
+    created = client.post(
+        "/api/posts",
+        data={
+            "title": "With Cover",
+            "content": "Initial body",
+            "cover_image": (img_buf, "cover.png"),
+        },
+        content_type="multipart/form-data",
+    )
+    assert created.status_code == 201
+    post = created.get_json()["post"]
+    post_id = post["id"]
+    cover_path = post["cover_image"]
+    assert cover_path is not None
+    full_path = os.path.join(flask_app.root_path, "static", cover_path)
+    assert os.path.isfile(full_path)
+
+    # Non-boolean values must be rejected with 400 without deleting the cover image
+    for bad_value in ("false", "true", 1, 0, None, []):
+        res = client.put(
+            f"/api/posts/{post_id}",
+            json={"title": "With Cover", "content": "Initial body", "remove_cover_image": bad_value},
+        )
+        assert res.status_code == 400
+        assert os.path.isfile(full_path)
+
+    # Omitted value keeps the cover image
+    omitted = client.put(
+        f"/api/posts/{post_id}",
+        json={"title": "With Cover", "content": "Updated body"},
+    )
+    assert omitted.status_code == 200
+    assert omitted.get_json()["post"]["cover_image"] == cover_path
+    assert os.path.isfile(full_path)
+
+    # Boolean False keeps the cover image
+    false_res = client.put(
+        f"/api/posts/{post_id}",
+        json={"title": "With Cover", "content": "Updated body 2", "remove_cover_image": False},
+    )
+    assert false_res.status_code == 200
+    assert false_res.get_json()["post"]["cover_image"] == cover_path
+    assert os.path.isfile(full_path)
+
+    # Boolean True deletes the cover image
+    true_res = client.put(
+        f"/api/posts/{post_id}",
+        json={"title": "With Cover", "content": "Updated body 3", "remove_cover_image": True},
+    )
+    assert true_res.status_code == 200
+    assert true_res.get_json()["post"]["cover_image"] is None
+    assert not os.path.exists(full_path)
