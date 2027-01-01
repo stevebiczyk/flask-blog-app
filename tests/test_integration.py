@@ -409,6 +409,50 @@ def test_get_user_liked_posts_hides_drafts_from_other_viewers(flask_app, client,
     assert [p["id"] for p in bob_res["posts"]] == [pub_id]
 
 
+def test_tag_normalization_and_length_validation(client, test_db, register_and_login):
+    register_and_login(client, "alice", "alice@example.com", "password123")
+
+    # 101-character tag rejected with 400 on create
+    too_long = client.post(
+        "/api/posts",
+        json={"title": "Bad Tag", "content": "Body", "tags": ["x" * 101]},
+    )
+    assert too_long.status_code == 400
+
+    # Mixed-case, whitespace, empty, and duplicate tags normalize to ['python', 'flask']
+    created = client.post(
+        "/api/posts",
+        json={
+            "title": "Normalized Tags",
+            "content": "Body",
+            "tags": [" Python ", "python", "", "   ", "Flask", "FLASK"],
+        },
+    )
+    assert created.status_code == 201
+    post = created.get_json()["post"]
+    assert post["tags"] == ["python", "flask"]
+    post_id = post["id"]
+
+    # Stored tags in /api/tags match normalized set
+    all_tags = {t["name"] for t in client.get("/api/tags").get_json()["tags"]}
+    assert all_tags == {"python", "flask"}
+
+    # 101-character tag rejected with 400 on update
+    bad_upd = client.put(
+        f"/api/posts/{post_id}",
+        json={"title": "Normalized Tags", "content": "Body", "tags": ["y" * 101]},
+    )
+    assert bad_upd.status_code == 400
+
+    # Mixed-case/duplicate tags normalize cleanly on update too
+    ok_upd = client.put(
+        f"/api/posts/{post_id}",
+        json={"title": "Normalized Tags", "content": "Body", "tags": ["Python", "python", "Flask", "FLASK"]},
+    )
+    assert ok_upd.status_code == 200
+    assert ok_upd.get_json()["post"]["tags"] == ["python", "flask"]
+
+
 def test_password_72_byte_limit_ascii_and_unicode(client, test_db):
     # 72-byte ASCII password succeeds on register and login; 73-byte fails cleanly
     pw_72_ascii = "a" * 72

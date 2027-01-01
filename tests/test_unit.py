@@ -2,6 +2,28 @@ import pytest
 
 import app as blog_app
 from utils.image_handler import allowed_file, delete_image
+from routes.posts import normalize_tags
+
+
+class TestTagNormalization:
+    def test_deduplicates_lowercases_and_trims(self):
+        tags, error = normalize_tags([" Python ", "python", "", "  ", "Flask", "FLASK"])
+        assert error is None
+        assert tags == ["python", "flask"]
+
+    def test_accepts_100_char_tag_and_rejects_101_char_tag(self):
+        ok_tags, ok_error = normalize_tags(["a" * 100])
+        assert ok_error is None
+        assert ok_tags == ["a" * 100]
+
+        bad_tags, bad_error = normalize_tags(["a" * 101])
+        assert bad_tags is None
+        assert "100" in bad_error
+
+    def test_rejects_non_string_entries(self):
+        tags, error = normalize_tags(["python", 123])
+        assert tags is None
+        assert error is not None
 
 
 class TestMarkdownSanitization:

@@ -4,6 +4,29 @@ from utils.image_handler import save_post_image, delete_image
 
 posts_bp = Blueprint('posts', __name__)
 
+MAX_TAG_LENGTH = 100
+
+
+def normalize_tags(raw_tags):
+    """Strip, lowercase, deduplicate, and validate tags against MAX_TAG_LENGTH.
+
+    Returns (normalized_tags, error_message).
+    """
+    normalized = []
+    seen = set()
+    for tag in raw_tags:
+        if not isinstance(tag, str):
+            return None, 'Tags must be a list of strings'
+        tag_name = tag.strip().lower()
+        if not tag_name:
+            continue
+        if len(tag_name) > MAX_TAG_LENGTH:
+            return None, f'Each tag must be {MAX_TAG_LENGTH} characters or fewer'
+        if tag_name not in seen:
+            seen.add(tag_name)
+            normalized.append(tag_name)
+    return normalized, None
+
 @posts_bp.route('/posts', methods=['GET'])
 def get_posts():
     try:
@@ -156,9 +179,9 @@ def create_post():
         
         # Parse tags from comma-separated string
         if tags_input:
-            tags = [tag.strip() for tag in tags_input.split(',') if tag.strip()]
+            raw_tags = tags_input.split(',')
         else:
-            tags = []
+            raw_tags = []
     else:
         # Handle JSON data (for API calls without images)
         data = request.get_json(silent=True)
@@ -175,13 +198,16 @@ def create_post():
 
         if not isinstance(raw_title, str) or not isinstance(raw_content, str):
             return jsonify({'error': 'Title and content must be strings'}), 400
-        if not isinstance(raw_tags, list) or not all(isinstance(t, str) for t in raw_tags):
+        if not isinstance(raw_tags, list):
             return jsonify({'error': 'Tags must be a list of strings'}), 400
 
         title = raw_title.strip()
         content = raw_content.strip()
-        tags = raw_tags
         cover_image_file = None
+
+    tags, tag_error = normalize_tags(raw_tags)
+    if tag_error:
+        return jsonify({'error': tag_error}), 400
 
     # Validate input (works for both multipart and JSON)
     if not title:
@@ -215,10 +241,6 @@ def create_post():
 
             if tags:
                 for tag_name in tags:
-                    tag_name = tag_name.strip().lower()
-                    if not tag_name:
-                        continue
-
                     cur.execute('SELECT id FROM tags WHERE name = %s', (tag_name,))
                     tag = cur.fetchone()
 
@@ -292,8 +314,13 @@ def update_post(post_id):
                 return jsonify({'error': 'is_draft must be a boolean'}), 400
             is_draft = raw_is_draft
 
-        if tags is not None and (not isinstance(tags, list) or not all(isinstance(t, str) for t in tags)):
+        if tags is not None and not isinstance(tags, list):
             return jsonify({'error': 'Tags must be a list of strings'}), 400
+
+    if tags is not None:
+        tags, tag_error = normalize_tags(tags)
+        if tag_error:
+            return jsonify({'error': tag_error}), 400
 
     # Allow quick draft publish/unpublish calls (only is_draft sent) without resending title/content
     is_draft_toggle_only = (
@@ -370,12 +397,7 @@ def update_post(post_id):
 
             if tags is not None:
                 cur.execute('DELETE FROM post_tags WHERE post_id = %s', (post_id,))
-                normalized_tags = []
                 for tag_name in tags:
-                    tag_name = tag_name.strip().lower()
-                    if not tag_name:
-                        continue
-
                     cur.execute('SELECT id FROM tags WHERE name = %s', (tag_name,))
                     tag = cur.fetchone()
 
@@ -389,9 +411,6 @@ def update_post(post_id):
                         'INSERT INTO post_tags (post_id, tag_id) VALUES (%s, %s) ON CONFLICT DO NOTHING',
                         (post_id, tag_id)
                     )
-                    if tag_name not in normalized_tags:
-                        normalized_tags.append(tag_name)
-                tags = normalized_tags
             else:
                 cur.execute('''
                     SELECT tags.name
