@@ -357,3 +357,53 @@ def test_is_draft_requires_real_boolean(client, test_db, register_and_login):
     to_pub = client.put(f"/api/posts/{post_id}", json={"is_draft": False})
     assert to_pub.status_code == 200
     assert to_pub.get_json()["post"]["is_draft"] is False
+
+
+def test_get_user_liked_posts_ordering(client, test_db, register_and_login):
+    import time
+
+    alice = register_and_login(client, "alice", "alice@example.com", "password123")
+
+    first_id = client.post("/api/posts", json={"title": "First", "content": "A"}).get_json()["post"]["id"]
+    second_id = client.post("/api/posts", json={"title": "Second", "content": "B"}).get_json()["post"]["id"]
+    third_id = client.post("/api/posts", json={"title": "Third", "content": "C"}).get_json()["post"]["id"]
+
+    # Like in a different order than publication: third, then first, then second
+    assert client.post(f"/api/posts/{third_id}/like").status_code == 200
+    time.sleep(0.02)
+    assert client.post(f"/api/posts/{first_id}/like").status_code == 200
+    time.sleep(0.02)
+    assert client.post(f"/api/posts/{second_id}/like").status_code == 200
+
+    res = client.get(f"/api/users/{alice['id']}/liked-posts")
+    assert res.status_code == 200
+    data = res.get_json()
+    assert data["count"] == 3
+    assert [p["id"] for p in data["posts"]] == [second_id, first_id, third_id]
+
+
+def test_get_user_liked_posts_hides_drafts_from_other_viewers(flask_app, client, test_db, register_and_login):
+    alice = register_and_login(client, "alice", "alice@example.com", "password123")
+
+    pub_id = client.post("/api/posts", json={"title": "Public", "content": "P"}).get_json()["post"]["id"]
+    draft_id = client.post(
+        "/api/posts",
+        json={"title": "Private Draft", "content": "Secret", "is_draft": True},
+    ).get_json()["post"]["id"]
+
+    assert client.post(f"/api/posts/{pub_id}/like").status_code == 200
+    assert client.post(f"/api/posts/{draft_id}/like").status_code == 200
+
+    # Author sees both
+    alice_res = client.get(f"/api/users/{alice['id']}/liked-posts").get_json()
+    assert {p["id"] for p in alice_res["posts"]} == {pub_id, draft_id}
+
+    # Logged-out viewer only sees published post
+    anon_res = flask_app.test_client().get(f"/api/users/{alice['id']}/liked-posts").get_json()
+    assert [p["id"] for p in anon_res["posts"]] == [pub_id]
+
+    # Another logged-in user only sees published post
+    bob_client = flask_app.test_client()
+    register_and_login(bob_client, "bob", "bob@example.com", "password123")
+    bob_res = bob_client.get(f"/api/users/{alice['id']}/liked-posts").get_json()
+    assert [p["id"] for p in bob_res["posts"]] == [pub_id]

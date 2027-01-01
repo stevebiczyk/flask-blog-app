@@ -65,6 +65,7 @@ def get_post_likes(post_id):
 @likes_bp.route('/users/<int:user_id>/liked-posts', methods=['GET'])
 def get_user_liked_posts(user_id):
     """Get all posts a user has liked."""
+    viewer_id = session.get('user_id')
     try:
         with db_cursor() as cur:
             cur.execute('''
@@ -83,9 +84,9 @@ def get_user_liked_posts(user_id):
                 LEFT JOIN comments ON posts.id = comments.post_id
                 LEFT JOIN likes as post_likes ON posts.id = post_likes.post_id
                 WHERE likes.user_id = %s AND (posts.is_draft = FALSE OR posts.user_id = %s)
-                GROUP BY posts.id, posts.title, posts.content, posts.created_at, users.username, users.id
-                ORDER BY likes.created_at DESC
-            ''', (user_id, user_id))
+                GROUP BY posts.id, posts.title, posts.content, posts.created_at, users.username, users.id, likes.created_at
+                ORDER BY likes.created_at DESC, posts.id DESC
+            ''', (user_id, viewer_id))
             posts = cur.fetchall()
 
         return jsonify({
