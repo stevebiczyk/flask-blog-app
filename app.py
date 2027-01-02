@@ -12,6 +12,8 @@ from datetime import datetime, timezone
 import logging
 import math
 import os
+import psycopg2
+from psycopg2.pool import PoolError
 from dotenv import load_dotenv
 import markdown as md
 from markupsafe import Markup
@@ -258,9 +260,23 @@ def home():
 
         return render_template('index.html', posts=posts, pagination=pagination, sort=sort)
 
+    except (psycopg2.OperationalError, psycopg2.InterfaceError, PoolError):
+        app.logger.exception('Database unavailable while loading home page')
+        return render_template(
+            'error.html',
+            code=503,
+            title='Service Unavailable',
+            message='The database is temporarily unavailable. Please try again shortly.',
+        ), 503
+
     except Exception:
         app.logger.exception('Error loading home page')
-        return render_template('index.html', posts=[], pagination=None, sort=sort, error='Unable to load posts right now.')
+        return render_template(
+            'error.html',
+            code=500,
+            title='Server Error',
+            message='Unable to load posts right now.',
+        ), 500
 
 @app.route('/post/<int:post_id>')
 def post_detail(post_id):
@@ -627,9 +643,23 @@ def search_page():
 
         return render_template('search.html', posts=posts, query=query, pagination=pagination, sort=sort)
 
+    except (psycopg2.OperationalError, psycopg2.InterfaceError, PoolError):
+        app.logger.exception('Database unavailable while searching posts')
+        return render_template(
+            'error.html',
+            code=503,
+            title='Service Unavailable',
+            message='The database is temporarily unavailable. Please try again shortly.',
+        ), 503
+
     except Exception:
         app.logger.exception('Error searching posts')
-        return render_template('search.html', posts=[], query=query, pagination=None, sort=sort, error='Unable to search posts right now.')
+        return render_template(
+            'error.html',
+            code=500,
+            title='Server Error',
+            message='Unable to search posts right now.',
+        ), 500
 
 @app.route('/settings')
 def settings_page():

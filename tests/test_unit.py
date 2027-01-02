@@ -155,3 +155,47 @@ class TestAuthGuards:
     def test_protected_api_endpoints_require_auth(self, client, method, path, json_body):
         res = client.open(path, method=method, json=json_body)
         assert res.status_code == 401
+
+
+class TestDatabaseErrorResponses:
+    @pytest.mark.parametrize("path", ["/", "/search?q=flask"])
+    def test_db_unavailability_returns_503_error_page(self, client, monkeypatch, path):
+        import psycopg2
+
+        def fail_cursor(commit=False):
+            raise psycopg2.OperationalError("connection refused")
+
+        monkeypatch.setattr(blog_app, "db_cursor", fail_cursor)
+        res = client.get(path)
+        assert res.status_code == 503
+        body = res.get_data(as_text=True)
+        assert "503" in body
+        assert "Service Unavailable" in body
+
+    @pytest.mark.parametrize("path", ["/", "/search?q=flask"])
+    def test_unexpected_error_returns_500_error_page(self, client, monkeypatch, path):
+        def fail_cursor(commit=False):
+            raise RuntimeError("boom")
+
+        monkeypatch.setattr(blog_app, "db_cursor", fail_cursor)
+        res = client.get(path)
+        assert res.status_code == 500
+        body = res.get_data(as_text=True)
+        assert "500" in body
+        assert "Server Error" in body
+
+    def test_pool_and_interface_errors_return_503(self, client, monkeypatch):
+        import psycopg2
+        from psycopg2.pool import PoolError
+
+        for exc in (psycopg2.InterfaceError("closed"), PoolError("exhausted")):
+            def fail_cursor(commit=False, e=exc):
+                raise e
+
+            monkeypatch.setattr(blog_app, "db_cursor", fail_cursor)
+            res = client.get("/")
+            assert res.status_code == 503
+
+    def test_empty_search_without_query_returns_200(self, client):
+        res = client.get("/search")
+        assert res.status_code == 200
